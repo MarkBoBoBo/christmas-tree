@@ -1,0 +1,1771 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-visual">
+<meta name="theme-color" content="#e4dfd6">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Yarn tree">
+<title>Yarn Christmas tree</title>
+<meta name="claude:search" content="A full-screen 3D yarn Christmas tree for phones, with no menus. Wool threads wind themselves into a messy, tangled tree with a yarn star, a crayon-drawn cat leaps up to sleep on the star, then night falls and fairy lights spell a message among baubles and snow. Tap the glowing words to change them, pull the threads, poke or carry the cat, or switch between five colour themes.">
+<!--
+  Inspired by "Tangle" (Codevember 2026 / 04) by mrdoob
+  https://github.com/mrdoob/codevember-2026  (MIT License, Copyright (c) 2026 mrdoob)
+  The rope solver's constants and friction model, the palettes and the studio look follow that
+  project. Permission is hereby granted, free of charge, to any person obtaining a copy of this
+  software and associated documentation files (the "Software"), to deal in the Software without
+  restriction, including without limitation the rights to use, copy, modify, merge, publish,
+  distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the
+  Software is furnished to do so, subject to the following conditions: The above copyright notice
+  and this permission notice shall be included in all copies or substantial portions of the Software.
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
+  NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+  NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+  DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
+  OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+-->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Patrick+Hand&display=swap">
+<style>
+:root { color-scheme: light; --paper: #e4dfd6; --ink: #4d4943; --soft: #6f675b; }
+:root.night { color-scheme: dark; --paper: #0f1529; --ink: #ece6d8; --soft: #b3b0b4; }
+* { box-sizing: border-box; }
+canvas { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; overscroll-behavior: none; height: 100%; overflow: hidden; background: var(--paper); color: var(--ink);
+  font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+canvas { position: fixed; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; outline: none; }
+canvas.over { cursor: pointer; }
+canvas.pulling, canvas:active { cursor: grabbing; }
+canvas:focus-visible { outline: 2px solid var(--soft); outline-offset: -4px; }
+nav { position: fixed; display: flex; right: calc(10px + env(safe-area-inset-right)); bottom: calc(10px + env(safe-area-inset-bottom)); }
+nav button { width: 48px; height: 48px; padding: 0; border: 0; border-radius: 50%;
+  background: none; color: var(--ink); opacity: .55; cursor: pointer; display: grid; place-items: center; transition: color 1.5s, opacity .2s; -webkit-tap-highlight-color: transparent; }
+nav button:hover, nav button:active { opacity: 1; }
+nav button:focus-visible { opacity: 1; outline: 2px solid var(--ink); outline-offset: -4px; }
+#theme { width: 20px; height: 20px; border-radius: 50%; box-shadow: 0 0 0 1.5px var(--ink); }
+#theme-next { opacity: .8; }
+#write { position: fixed; inset: 0; display: grid; justify-items: center; align-items: start; padding: 30vh 24px 0; background: rgb(10 14 30 / .62); }
+#write input { width: min(100%, 460px); padding: 6px 4px; border: 0; border-bottom: 2px solid #ffd9a0; border-radius: 0; background: none; color: #ffe9c8; caret-color: #ffd9a0;
+  font: 34px/1.2 "Patrick Hand", "Comic Sans MS", cursive; text-align: center; outline: none; }
+#status { position: fixed; inset: 48% 24px auto; text-align: center; pointer-events: none; }
+[hidden] { display: none !important; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<canvas tabindex="0" aria-label="Five strands of wool winding into a Christmas tree with a star on top, where a drawn cat climbs up to sleep as night falls and the tree lights up. Drag a thread to pull it, poke the cat or pick it up, tap the lit words to change them, drag the background to turn the tree, pinch or scroll to zoom. R starts over, C changes the colours."></canvas>
+<nav>
+<button id="theme-next" aria-label="Change colours"><i id="theme"></i></button>
+<button id="again" aria-label="Start over"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.6-5.9"/><path d="M4 3.5v4.2h4.2"/></svg></button>
+</nav>
+<form id="write" hidden><input id="words" aria-label="Words in lights" maxlength="48" autocomplete="off" autocapitalize="sentences" enterkeyhint="done" spellcheck="false"></form>
+<div id="status" role="status">Winding the yarn…</div>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+
+// ---------------------------------------------------------------- settings
+const PHONE = matchMedia('(pointer: coarse)').matches;
+const STEP = 1 / 120, SPACING = 0.09, RADIUS = 0.057, STRANDS = 5, ROUNDS = PHONE ? 6 : 8;
+const LAG = [1.25, 2.1, 1.5, 2.5, 1.8];     // each thread sets off from its own height, out of sight above
+const START = 14, TOP = 7, FEED = 3.6;
+const CAP = 900;                           // most nodes a thread may have
+// Each theme: five wools, the star and its glow, sky and floor by day and by night, small lights, lit words.
+const THEMES = {
+  Christmas: { wool: ['#1f6b45', '#2f8a55', '#c9362c', '#18573a', '#efe3c4'], star: '#efb02c', glow: '#ffa440', sky: ['#e4dfd6', '#0f1529'], floor: ['#d9d2c7', '#161d35'], lights: ['#ffc06a', '#ff6a5a', '#7fd68a', '#7fc4ff'], words: ['#ffd9a0', '#ffb38a', '#ffe58f'] },
+  Frost: { wool: ['#2f618c', '#7fb0cc', '#eaf1f4', '#234a6d', '#b4d0de'], star: '#dfe8ee', glow: '#9fcfff', sky: ['#dde5ea', '#0a1830'], floor: ['#cfd9df', '#11223d'], lights: ['#9fd4ff', '#e4f3ff', '#b9b4ff'], words: ['#e2f2ff', '#b5dcff'] },
+  Candy: { wool: ['#d8536f', '#f3a6b8', '#fff0ea', '#b93a5a', '#f8cdd3'], star: '#f3c25a', glow: '#ff9fb0', sky: ['#f2dfdf', '#2a1130'], floor: ['#e6cfd0', '#351a3b'], lights: ['#ff9cc0', '#ffd0dc', '#ffe6c4'], words: ['#ffdfe8', '#ffb8cf'] },
+  Gingerbread: { wool: ['#8f5730', '#c58a4a', '#f4e8d3', '#6d3f22', '#dcb47c'], star: '#f3ead6', glow: '#ffb765', sky: ['#ebe0cd', '#20130d'], floor: ['#ddcfb8', '#2c1c13'], lights: ['#ffb45a', '#ffd592', '#ff8f5a'], words: ['#ffe0ac', '#ffc680'] },
+  Aurora: { wool: ['#5b3f94', '#2f9a8c', '#c58fd6', '#43307a', '#cfe9dc'], star: '#f0c9ea', glow: '#c79bff', sky: ['#e3dfec', '#0d1030'], floor: ['#d4cfe0', '#171a40'], lights: ['#c79bff', '#6fe0c8', '#ff9ad5'], words: ['#ecd9ff', '#a9f0de'] }
+};
+const settings = {
+  mess: 0.45, pace: 1, softness: 0.65, friction: 0.85, speed: 1, paused: false, night: false, words: 'Merry Christmas, Benjamin ♥', theme: 'Christmas', layout: 'Scattered', motion: 'Twinkle', baubles: true, snow: true,
+  sheen: 0.7, relief: 1.2, shadow: 0.055, exposure: 1,
+  orbit: !matchMedia('(prefers-reduced-motion: reduce)').matches
+};
+
+const LAYOUTS = ['Scattered', 'Ribbon'], MOTIONS = ['Twinkle', 'Chase', 'Breathe', 'Steady'];
+const KEPT = ['words', 'theme', 'layout', 'motion', 'baubles', 'snow'];
+try {
+  const kept = JSON.parse(localStorage.getItem('yarn-lights-2') || '{}');
+  for (const k of KEPT) if (typeof kept[k] === typeof settings[k]) settings[k] = kept[k];
+} catch {}
+if (!Object.hasOwn(THEMES, settings.theme)) settings.theme = 'Christmas';
+if (!LAYOUTS.includes(settings.layout)) settings.layout = 'Scattered';
+if (!MOTIONS.includes(settings.motion)) settings.motion = 'Twinkle';
+
+// ---------------------------------------------------------------- the tree
+// Outline as [radius, height] corners. "wind" stretches are covered coil by coil;
+// the others are the hidden undersides, crossed quickly on the way out to the next tier.
+const OUTLINE = [
+  { from: [0.2, RADIUS], to: [0.2, 0.86], wind: true },
+  { from: [0.2, 0.86], to: [1.32, 0.86] },
+  { from: [1.32, 0.86], to: [0.6, 1.86], wind: true, skirt: 0.13 },
+  { from: [0.6, 1.86], to: [1.02, 1.76] },
+  { from: [1.02, 1.76], to: [0.42, 2.66], wind: true, skirt: 0.11 },
+  { from: [0.42, 2.66], to: [0.75, 2.56] },
+  { from: [0.75, 2.56], to: [0.26, 3.36], wind: true, skirt: 0.09 },
+  { from: [0.26, 3.36], to: [0.5, 3.28] },
+  { from: [0.5, 3.28], to: [0.13, 3.98], wind: true, skirt: 0.06 }
+];
+// Smooth, repeatable wandering between about -1 and 1.
+const wander = (x, seed) => (Math.sin(x + seed * 5.1) + Math.sin(x * 1.73 + seed * 9.7) + Math.sin(x * 0.61 + seed * 2.3)) / 2.2;
+// Each thread climbs the outline while curling into loops of uneven size, now one way round,
+// now the other. "path" is where the yarn wants to lie, "guide" is where the feeder hovers.
+// Messiness 0 gives plain neat coils, 1 a wild pile.
+function lay(s, curl, mess) {
+  const path = [], guide = [];
+  let turn = s * Math.PI * 2 / STRANDS, phi = s * 2, run = 0, gone = SPACING, last = null;
+  OUTLINE.forEach(({ from, to, wind, skirt = 0 }, part) => {
+    const dr = to[0] - from[0], dy = to[1] - from[1], len = Math.hypot(dr, dy), n = Math.ceil(len / 0.001);
+    const out = [dy / len, -dr / len], tip = part === OUTLINE.length - 1;
+    for (let i = 0; i < n; i++) {
+      const u = i / n, r = from[0] + dr * u, y = from[1] + dy * u;
+      const size = skirt ? 0.085 + r * 0.1 : 0;
+      const dTurn = len / n * (wind ? Math.PI * 2 / (STRANDS * (skirt ? 0.105 + r * 0.045 : 0.13)) : 1.2);
+      const ds = Math.hypot(r * dTurn, len / n);
+      turn += dTurn; run += ds;
+      if (size) phi += ds / (size * 2.3) * Math.PI * 2 * curl * Math.tanh(3 * wander(run * 0.8, s + 1) + 1.6) * (1 + 0.35 * wander(run * 2.3, s + 7));
+      let loop = size * mess * 1.15;
+      loop *= 1 + 0.32 * wander(run * 1.9, s + 3);
+      if (tip) loop *= Math.min(1, (1 - u) * 6);
+      const along = loop * Math.cos(phi), up = loop * Math.sin(phi) + wander(run * 1.3, s + 11) * (skirt ? 0.05 + r * 0.12 : 0.03) * mess * 1.15;
+      const lift = skirt ? (0.04 + 0.08 * wander(run * 2.9, s + 5) + 0.05 * Math.sin(phi + s)) * mess * 1.1 : 0;
+      const droop = skirt * mess * (1 - u) ** 3 * (0.5 + 0.5 * wander(run * 1.6, s + 13));
+      const R = r + dr / len * up + out[0] * lift, Y = Math.max(RADIUS, y + dy / len * up + out[1] * lift - droop);
+      const c = Math.cos(turn), d = Math.sin(turn), at = [R * c - along * d, Y, R * d + along * c];
+      if (last) gone += Math.hypot(at[0] - last[0], at[1] - last[1], at[2] - last[2]);
+      last = at;
+      if (gone >= SPACING) { gone -= SPACING; path.push(at); guide.push([r * c, y, r * d]); }
+    }
+  });
+  return { path, guide };
+}
+// Threads must all run out together, so adjust how tightly each one curls to match the first.
+let COUNT, PATHS, GUIDES;                  // nodes per thread, and where they go
+function plan() {
+  const laid = [lay(0, 1, settings.mess)], goal = laid[0].path.length;
+  for (let s = 1; s < STRANDS; s++) {
+    let lo = 0.6, hi = 1.6, best = null;
+    const miss = l => Math.abs(l.path.length - goal);
+    for (let k = 0; k < 9; k++) {
+      const mid = (lo + hi) / 2, now = lay(s, mid, settings.mess);
+      if (!best || miss(now) < miss(best)) best = now;
+      if (!miss(now)) break;
+      if (now.path.length > goal) hi = mid; else lo = mid;
+    }
+    laid.push(best);
+  }
+  COUNT = Math.min(CAP, ...laid.map(l => l.path.length));
+  PATHS = laid.map(l => l.path); GUIDES = laid.map(l => l.guide);
+}
+plan();
+
+// ---------------------------------------------------------------- rope physics
+// Position-based ropes on a fixed 120 Hz step. Every strand is a chain of nodes
+// pinned to a moving inlet; new nodes are spliced in just below it.
+class Ropes {
+  constructor() {
+    const n = this.total = STRANDS * CAP;
+    this.p = new Float64Array(n * 3);      // position
+    this.q = new Float64Array(n * 3);      // position at the start of the step
+    this.v = new Float64Array(n * 3);      // velocity
+    this.w = new Float64Array(n);          // inverse mass (0 = pinned)
+    this.load = new Float64Array(n);       // how hard a node presses the floor
+    this.heads = new Int32Array(8192);
+    this.next = new Int32Array(n);
+    this.cell = new Int32Array(n * 3);
+    this.pairs = new Int32Array(n * 48);
+    this.reset();
+  }
+  // The feeder hovers above the spot where its yarn is being laid.
+  spot(s, out) {
+    const i = Math.max(0, Math.min(COUNT - 1, this.laid)), a = Math.floor(i), b = Math.min(COUNT - 1, a + 1), t = i - a;
+    for (let k = 0; k < 3; k++) out[k] = GUIDES[s][a][k] * (1 - t) + GUIDES[s][b][k] * t;
+    return out;
+  }
+  inlet(s) {
+    const a = this.spot(s, this.at), r = Math.hypot(a[0], a[2]);
+    // Near the end the feeder closes in, so the last of the yarn meets the tip.
+    const k = Math.min(1, (COUNT - this.laid) / 40), wide = r + (Math.max(r + 0.12, 0.5) - r) * k;
+    return [a[0] / r * wide, this.top + this.lift * LAG[s], a[2] / r * wide];
+  }
+  reset() {
+    this.debt = 0; this.grab = null; this.touched = false; this.at = [0, 0, 0];
+    this.top = TOP; this.lift = 1;
+    this.live = START;          // nodes in use per strand (all strands feed alike)
+    this.first = SPACING;       // rest length of the segment below the inlet, 1–2 spacings
+    this.travel = 0;            // yarn fed so far, keeps the twist fixed to the wool
+    this.laid = START - TOP / SPACING;   // how many nodes, from the loose end, belong to the tree
+    this.loose = 0;             // how far the area around the last pull has come free
+    this.looseAt = 0;
+    this.paws = null;           // where the cat stands: { x, y, z, sag }
+    this.spring = 0; this.near = [0, 0, 0];
+    this.falling = true; this.pour = 0;      // first the loose ends drop to the floor, at the speed gravity gives them
+    this.settle = 1.5;          // seconds of movement left once the yarn has run out
+    this.v.fill(0); this.w.fill(0);
+    for (let s = 0; s < STRANDS; s++) {
+      const a = this.inlet(s);
+      for (let n = 0; n < COUNT; n++) this.p.set([a[0], a[1] - Math.min(n, START - 1) * SPACING, a[2]], (s * CAP + n) * 3);
+    }
+    // A slight sideways drift, so they swing as they come down.
+    for (let s = 0; s < STRANDS; s++) for (let n = 1; n < START; n++) { this.v[(s * CAP + n) * 3] = Math.cos(s * 2.4) * 0.09 * n; this.v[(s * CAP + n) * 3 + 2] = Math.sin(s * 2.4) * 0.09 * n; }
+    this.q.set(this.p);
+  }
+  get wound() { return this.laid >= COUNT; }
+  get still() { return this.wound && this.settle <= 0 && !this.grab && !this.loose && !this.paws && !this.spring; }
+  // A push at one place: the threads around it jump, then swing back like springs.
+  kick(x, y, z, vx, vy, vz, wide = 0.12) {
+    const { p, v } = this;
+    this.near = [x, y, z]; this.spring = 1;
+    for (let s = 0; s < STRANDS; s++) for (let n = 1; n < this.live; n++) {
+      const j = (s * CAP + n) * 3, f = Math.exp(-((p[j] - x) ** 2 + (p[j + 1] - y) ** 2 + (p[j + 2] - z) ** 2) / wide);
+      if (f < 0.02) continue;
+      v[j] += vx * f; v[j + 1] += vy * f; v[j + 2] += vz * f;
+    }
+  }
+  advance(dt, feeding) {
+    this.debt = Math.min(this.debt + dt, STEP * 5);   // slow down rather than spiral
+    while (this.debt >= STEP) { this.step(feeding); this.debt -= STEP; }
+  }
+  feed() {
+    const { p, v } = this;
+    const a = this.spot(0, this.at), r = Math.hypot(a[0], a[2]);
+    // Ease off where the coils get tight, so the feeder never whirls.
+    const steady = FEED * settings.pace * Math.min(1, r * 1.25);
+    if (this.falling) {
+      this.pour += (9.81 - 1.2 * this.pour) * STEP;          // the same pull and air drag as the yarn itself
+      this.falling = false;                                   // over once every end has reached the floor
+      for (let s = 0; s < STRANDS; s++) if (p[(s * CAP + this.live - 1) * 3 + 1] > RADIUS + 0.03) this.falling = true;
+    } else { this.lift = Math.max(0, this.lift - STEP * 0.8); this.pour += (steady - this.pour) * STEP * 9; }
+    const amount = this.pour * STEP;
+    if (this.live < COUNT) this.first += amount;
+    if (this.first > SPACING * 2) {
+      const live = this.live = this.live + 1;
+      for (let s = 0; s < STRANDS; s++) {
+        const a = s * CAP;
+        p.copyWithin((a + 2) * 3, (a + 1) * 3, (a + live - 1) * 3);
+        v.copyWithin((a + 2) * 3, (a + 1) * 3, (a + live - 1) * 3);
+        for (let k = 0; k < 3; k++) {
+          p[a * 3 + 3 + k] = (p[a * 3 + k] + p[a * 3 + 6 + k]) / 2;
+          v[a * 3 + 3 + k] = v[a * 3 + 6 + k];
+        }
+      }
+      this.first -= SPACING; this.travel += SPACING;
+      this.looseAt++;
+      if (this.grab) this.grab.i++;
+    }
+    const reach = () => Math.hypot(this.top - a[1], Math.max(r + 0.12, 0.5) - r) * 1.02 / SPACING;
+    if (this.live < COUNT) {
+      // Whatever does not hang between feeder and tree has been laid.
+      this.laid = Math.max(this.laid, Math.min(this.laid + amount * 1.6 / SPACING, this.live + this.first / SPACING - 1 - reach()));
+      if (this.falling) this.laid = Math.min(this.laid, -1);      // nothing is wound until the yarn has landed
+    } else {
+      // The yarn has run out: its end comes down and is wound on too.
+      this.laid = Math.min(COUNT, this.laid + amount / SPACING);
+      this.top = Math.min(this.top, a[1] + (COUNT - this.laid) * SPACING / 1.02);
+    }
+    for (let s = 0; s < STRANDS; s++) p.set(this.inlet(s), s * CAP * 3);
+  }
+  step(feeding) {
+    if (feeding && !this.wound) this.feed();
+    const { p, q, v, w, live } = this;
+    if (this.grab) { this.loose = 1; this.looseAt = this.grab.i % CAP; this.looseIn = Math.floor(this.grab.i / CAP); this.settle = 1.5; }
+    else {
+      this.loose = Math.max(0, this.loose - STEP / 1.2);
+      if (this.wound && !this.loose) this.settle -= STEP;
+    }
+    this.spring = Math.max(0, this.spring - STEP / 1.8);
+    if (this.paws) this.near = [this.paws.x, this.paws.y, this.paws.z];
+    const trod = this.wound && (this.paws || this.spring), [ex, ey, ez] = this.near;
+    if (trod) this.settle = Math.max(this.settle, 0.8);
+    this.trod = trod || (this.wound && this.settle > 0 && ey > 0);
+    // Finished yarn rests. Only the working end moves, plus whatever is near a pull.
+    const front = Math.min(live, Math.ceil(live - this.laid) + Math.round(70 * Math.max(1, settings.pace))), tugged = this.loose || (this.wound && this.touched);
+    if (this.grab) this.touched = true;
+    const m = this.m = tugged || this.trod ? live : front, c = tugged ? (this.looseIn * CAP + this.looseAt) * 3 : 0;
+    for (let s = 0; s < STRANDS; s++) for (let n = 0; n < live; n++) {
+      const i = s * CAP + n, j = i * 3;
+      w[i] = n && (n < front || (this.trod && (p[j] - ex) ** 2 + (p[j + 1] - ey) ** 2 + (p[j + 2] - ez) ** 2 < 0.7) || (tugged && ((s === this.looseIn && Math.abs(n - this.looseAt) < 140) ||
+        (p[j] - p[c]) ** 2 + (p[j + 1] - p[c + 1]) ** 2 + (p[j + 2] - p[c + 2]) ** 2 < 0.8))) ? 1 : 0;
+    }
+    q.set(p);
+    for (let s = 0; s < STRANDS; s++) for (let i = s * CAP + 1, e = s * CAP + m; i < e; i++) {
+      if (!w[i]) continue;
+      const j = i * 3;
+      v[j] *= 0.99; v[j + 2] *= 0.99;
+      v[j + 1] = v[j + 1] * 0.99 - 9.81 * STEP;
+      p[j] += v[j] * STEP; p[j + 1] += v[j + 1] * STEP; p[j + 2] += v[j + 2] * STEP;
+    }
+    this.load.fill(0);
+    this.findPairs();
+    for (let it = 0; it < ROUNDS; it++) {
+      this.bend();
+      this.rest();
+      this.stretch(it % 2 === 0);
+      if (this.grab) this.pull();
+      if (it % 2) this.collide();
+      this.floor();
+    }
+    const drag = 1 - settings.friction * 0.16;
+    for (let s = 0; s < STRANDS; s++) for (let n = 1; n < live; n++) {
+      const i = s * CAP + n, j = i * 3;
+      if (!w[i]) { v[j] = v[j + 1] = v[j + 2] = 0; continue; }
+      for (let k = 0; k < 3; k++) v[j + k] = Math.max(-18, Math.min(18, (p[j + k] - q[j + k]) / STEP));
+      if (p[j + 1] <= RADIUS + 0.005) {
+        v[j] *= drag; v[j + 2] *= drag; v[j + 1] = Math.max(0, v[j + 1]) * 0.15;
+      }
+    }
+  }
+  // Laid yarn is drawn to its place on the tree. A pull frees the stretch around it,
+  // which then slides back home once let go.
+  rest() {
+    const { p, w, live, laid, m, paws, spring } = this, [ex, ey, ez] = this.near;
+    for (let s = 0; s < STRANDS; s++) for (let n = Math.max(1, Math.floor(live - 1 - laid)); n < m; n++) {
+      const id = live - 1 - n, i = s * CAP + n, j = i * 3, to = PATHS[s][id];
+      if (!w[i]) continue;
+      let k = 0.035 * Math.max(0, Math.min(1, (laid - id) / 10));
+      if (this.loose && s === this.looseIn) k *= 1 - 0.995 * this.loose * Math.exp(-(((n - this.looseAt) / 45) ** 2));
+      let drop = 0;
+      if (this.trod) {
+        const f = Math.exp(-((to[0] - ex) ** 2 + (to[1] - ey) ** 2 + (to[2] - ez) ** 2) / 0.11);
+        k *= 1 - 0.9 * spring * f; if (paws) drop = paws.sag * f;
+      }
+      p[j] += (to[0] - p[j]) * k; p[j + 1] += (to[1] - drop - p[j + 1]) * k; p[j + 2] += (to[2] - p[j + 2]) * k;
+    }
+  }
+  link(i, j, rest, stiff) {
+    const { p, w } = this, a = i * 3, b = j * 3;
+    const x = p[b] - p[a], y = p[b + 1] - p[a + 1], z = p[b + 2] - p[a + 2];
+    const d = Math.sqrt(x * x + y * y + z * z) || 1e-9;
+    if (!(w[i] + w[j])) return;
+    const f = (d - rest) / d * stiff / (w[i] + w[j]), fa = f * w[i], fb = f * w[j];
+    p[a] += x * fa; p[a + 1] += y * fa; p[a + 2] += z * fa;
+    p[b] -= x * fb; p[b + 1] -= y * fb; p[b + 2] -= z * fb;
+  }
+  stretch(down) {
+    const m = this.m - 1;
+    for (let s = 0; s < STRANDS; s++) for (let k = 0; k < m; k++) {
+      const n = down ? k : m - 1 - k, i = s * CAP + n;
+      this.link(i, i + 1, n ? SPACING : this.first, 0.98);
+    }
+  }
+  bend() {
+    const stiff = 0.016 + (1 - settings.softness) * 0.07;
+    for (let s = 0; s < STRANDS; s++)
+      for (let i = s * CAP + 1, e = s * CAP + this.m - 2; i < e; i++) this.link(i, i + 2, SPACING * 2, stiff);
+  }
+  // Collect near neighbours once per step with a spatial hash, then reuse them.
+  findPairs() {
+    const { p, cell, heads, next, pairs, live, w } = this;
+    const size = RADIUS * 2 + 0.02, inv = 1 / size, max = pairs.length - 2;
+    const hash = (x, y, z) => ((x * 73856093) ^ (y * 19349663) ^ (z * 83492791)) & 8191;
+    let m = 0;
+    heads.fill(-1);
+    // Resting nodes go in first and look for nobody; moving ones then find them all.
+    for (const moving of [false, true]) for (let s = 0; s < STRANDS; s++) for (let n = 0; n < live; n++) {
+      const i = s * CAP + n, j = i * 3;
+      if ((w[i] > 0) !== moving) continue;
+      const X = Math.floor(p[j] * inv), Y = Math.floor(p[j + 1] * inv), Z = Math.floor(p[j + 2] * inv);
+      if (moving) for (let x = X - 1; x <= X + 1; x++) for (let y = Y - 1; y <= Y + 1; y++) for (let z = Z - 1; z <= Z + 1; z++)
+        for (let o = heads[hash(x, y, z)]; o >= 0; o = next[o]) {
+          const c = o * 3;
+          if (cell[c] !== x || cell[c + 1] !== y || cell[c + 2] !== z) continue;
+          if (Math.abs(i - o) <= 2 && Math.floor(o / CAP) === s) continue;
+          const dx = p[c] - p[j], dy = p[c + 1] - p[j + 1], dz = p[c + 2] - p[j + 2];
+          if (dx * dx + dy * dy + dz * dz < size * size && m < max) { pairs[m++] = o; pairs[m++] = i; }
+        }
+      cell[j] = X; cell[j + 1] = Y; cell[j + 2] = Z;
+      const h = hash(X, Y, Z);
+      next[i] = heads[h]; heads[h] = i;
+    }
+    this.pairCount = m;
+  }
+  collide() {
+    const { p, q, w, pairs, pairCount } = this, D = RADIUS * 2;
+    const hold = settings.friction * 0.7, slide = settings.friction * 0.45;
+    for (let m = 0; m < pairCount; m += 2) {
+      const i = pairs[m], j = pairs[m + 1], a = i * 3, b = j * 3, sum = w[i] + w[j];
+      let x = p[b] - p[a], y = p[b + 1] - p[a + 1], z = p[b + 2] - p[a + 2];
+      const sq = x * x + y * y + z * z;
+      if (sq >= D * D || !sum) continue;
+      let d = Math.sqrt(sq);
+      if (d < 1e-7) { x = 0; y = d = 1e-4; z = 0; }
+      x /= d; y /= d; z /= d;
+      const wa = w[i] / sum, wb = w[j] / sum, push = (D - d) * 0.9;
+      p[a] -= x * push * wa; p[a + 1] -= y * push * wa; p[a + 2] -= z * push * wa;
+      p[b] += x * push * wb; p[b + 1] += y * push * wb; p[b + 2] += z * push * wb;
+      // Friction cancels sideways slip inside the solver, so piles hold their shape.
+      let tx = p[a] - q[a] - p[b] + q[b], ty = p[a + 1] - q[a + 1] - p[b + 1] + q[b + 1], tz = p[a + 2] - q[a + 2] - p[b + 2] + q[b + 2];
+      const along = tx * x + ty * y + tz * z;
+      tx -= x * along; ty -= y * along; tz -= z * along;
+      const slip = Math.sqrt(tx * tx + ty * ty + tz * tz);
+      if (slip < 1e-10) continue;
+      const g = slip <= hold * push ? 1 : Math.min(1, slide * push / slip), ga = g * wa, gb = g * wb;
+      p[a] -= tx * ga; p[a + 1] -= ty * ga; p[a + 2] -= tz * ga;
+      p[b] += tx * gb; p[b + 1] += ty * gb; p[b + 2] += tz * gb;
+    }
+  }
+  floor() {
+    const { p, q, w, load, m } = this, hold = settings.friction * 1.8, slide = settings.friction * 1.2;
+    for (let s = 0; s < STRANDS; s++) for (let i = s * CAP + 1, e = s * CAP + m; i < e; i++) {
+      if (!w[i]) continue;
+      const j = i * 3;
+      if (p[j + 1] <= RADIUS) {
+        load[i] += RADIUS - p[j + 1];
+        const x = p[j] - q[j], z = p[j + 2] - q[j + 2], slip = Math.sqrt(x * x + z * z);
+        if (slip > 1e-10) {
+          const g = slip <= hold * load[i] ? 1 : Math.min(1, slide * load[i] / slip);
+          p[j] -= x * g; p[j + 2] -= z * g;
+        }
+        p[j + 1] = RADIUS;
+      }
+      p[j] = Math.max(-6.8, Math.min(6.8, p[j]));
+      p[j + 2] = Math.max(-6.8, Math.min(6.8, p[j + 2]));
+    }
+  }
+  // Spread the pull over a few nodes, so a grabbed thread bends instead of kinking.
+  pull() {
+    const { p, w } = this, { i, to } = this.grab, c = i * 3;
+    const x = to.x - p[c], y = to.y - p[c + 1], z = to.z - p[c + 2];
+    const f = Math.min(1, 0.1 / (Math.hypot(x, y, z) || 1));
+    for (let n = -3; n <= 3; n++) {
+      if (!w[i + n]) continue;
+      const k = f * 0.38 * Math.exp(-n * n * 0.28), j = (i + n) * 3;
+      p[j] += x * k; p[j + 1] += y * k; p[j + 2] += z * k;
+    }
+  }
+}
+
+// ---------------------------------------------------------------- everything visual
+async function start() {
+  const THREE = await import('three');
+  const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
+
+
+  // Contact-hardening shadows: sharp where yarn touches the floor, soft from high up.
+  const softness = { value: settings.shadow };
+  const chunk = THREE.ShaderChunk;
+  chunk.shadowmap_pars_fragment = chunk.shadowmap_pars_fragment
+    .replace('float getShadow(', `
+      uniform float uSoft;
+      vec2 disk(int i, float n, float spin) {
+        float a = float(i) * 2.39996323 + spin;
+        return sqrt((float(i) + .5) / n) * vec2(cos(a), sin(a));
+      }
+      float softShadow(sampler2D map, vec3 c) {
+        float spin = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
+        float sum = 0., hits = 0.;
+        for (int i = 0; i < ${PHONE ? 8 : 14}; i++) {
+          float z = unpackRGBAToDepth(texture2D(map, c.xy + disk(i, ${PHONE ? 8 : 14}., spin) * .018));
+          if (z < c.z) { sum += z; hits++; }
+        }
+        if (hits < .5) return 1.;
+        float gap = (c.z - sum / hits) * 22.;                       // world units to the blocker
+        float r = clamp(gap * uSoft, .009, .3) / 14.;
+        float lit = 0.;
+        for (int i = 0; i < ${PHONE ? 14 : 26}; i++) lit += texture2DCompare(map, c.xy + disk(i, ${PHONE ? 14 : 26}., spin) * r, c.z - r * .05);
+        return lit / ${PHONE ? 14 : 26}.;
+      }
+      float getShadow(`)
+    .replace('#if defined( SHADOWMAP_TYPE_PCF )', `#if defined( SHADOWMAP_TYPE_PCF )
+        shadow = softShadow(shadowMap, shadowCoord.xyz);
+      #elif defined( NEVER )`);
+
+  const canvas = document.querySelector('canvas');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  renderer.toneMapping = THREE.NeutralToneMapping;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false;      // redrawn only while something moves
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color('#e4dfd6');
+  scene.fog = new THREE.Fog('#e4dfd6', 9, 30);
+
+  const key = new THREE.DirectionalLight('#fff3df', 2.7);
+  key.position.set(-3, 8, 4);
+  key.castShadow = true;
+  key.shadow.mapSize.setScalar(PHONE ? 1536 : 2048);
+  Object.assign(key.shadow.camera, { left: -7, right: 7, top: 7, bottom: -7, near: 0.1, far: 22 });
+  key.shadow.bias = -0.0004;
+  key.shadow.normalBias = 0.008;
+  const fill = new THREE.DirectionalLight('#e3e9f0', 1.1);
+  fill.position.set(5, 4, -2);
+  const rim = new THREE.DirectionalLight('#fff3de', 1.1);
+  rim.position.set(-2, 3, -5);
+  const sky = new THREE.HemisphereLight('#fff6e6', '#b8a68f', 1.75);
+  const starlight = new THREE.PointLight('#ffc36a', 0, 6, 1.6);
+  scene.add(key, fill, rim, sky, starlight);
+
+  const withSoftShadow = m => { m.onBeforeCompile = s => { s.uniforms.uSoft = softness; }; return m; };
+  const flat = new THREE.PlaneGeometry(200, 200).rotateX(-Math.PI / 2);
+  const ground = new THREE.Mesh(flat, new THREE.MeshBasicMaterial({ color: '#d9d2c7', toneMapped: false }));
+  ground.position.y = -0.012;
+  const shade = new THREE.Mesh(flat, withSoftShadow(new THREE.ShadowMaterial({ color: '#4a3828', opacity: 0.42, fog: false })));
+  shade.position.y = -0.004;
+  shade.receiveShadow = true;
+  scene.add(ground, shade);
+
+  // -------------------------------------------------------------- yarn mesh
+  // One shared tube grid: x = row along the thread, y = ply, z = angle round the ply.
+  // The vertex shader places it from a small float texture of centres and frames.
+  const SUB = 3, LEAD = 110, LEAD_GAP = 0.06, SIDES = PHONE ? 7 : 9, PLIES = 3;
+  const ROWS = LEAD + (CAP - 1) * SUB + 1;
+  const geometry = new THREE.BufferGeometry();
+  {
+    const grid = new Float32Array((ROWS + 1) * PLIES * (SIDES + 1) * 3), index = [];
+    let o = 0;
+    for (let r = 0; r <= ROWS; r++) for (let p = 0; p < PLIES; p++) for (let k = 0; k <= SIDES; k++) {
+      grid[o++] = r; grid[o++] = p; grid[o++] = k / SIDES;
+      if (r < ROWS && k < SIDES) {
+        const a = (r * PLIES + p) * (SIDES + 1) + k, b = a + PLIES * (SIDES + 1);
+        index.push(a, a + 1, b, b, a + 1, b + 1);
+      }
+    }
+    geometry.setAttribute('position', new THREE.BufferAttribute(grid, 3));
+    geometry.setIndex(index);
+  }
+
+  // Fine wool fibres running along each ply, drawn once and tiled.
+  const wool = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 512;
+    const g = c.getContext('2d');
+    g.fillStyle = '#777'; g.fillRect(0, 0, 512, 512);
+    g.lineCap = 'round';
+    for (let i = 0; i < 2600; i++) {
+      const x = Math.random() * 512, y = Math.random() * 512, l = 60 + Math.random() * 200, d = (Math.random() - .5) * 46;
+      const t = Math.random() * 255 | 0;
+      g.strokeStyle = `rgba(${t},${t},${t},${.25 + Math.random() * .4})`;
+      g.lineWidth = 1 + Math.random() * 3.5;
+      for (const ox of [-512, 0, 512]) for (const oy of [-512, 0, 512]) {
+        if (x + ox + l < 0 || x + ox > 512 || y + oy < -50 || y + oy > 562) continue;
+        g.beginPath(); g.moveTo(x + ox, y + oy);
+        g.quadraticCurveTo(x + ox + l / 2, y + oy + d, x + ox + l, y + oy + d * .3); g.stroke();
+      }
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 8;
+    return t;
+  })();
+
+  const lit = { value: 0 };              // height the fairy lights have reached
+  const YARN = `
+    uniform sampler2D uFrames; uniform float uStart; uniform float uEnd; uniform float uSeed; uniform float uThick;
+    varying vec2 vWool; varying float vCrease; varying vec3 vGlow; varying vec3 vGlowFrom;
+    void yarn(out vec3 P, out vec3 N) {
+      int row = int(clamp(position.x, uStart, uEnd) + .5);
+      vec4 c = texelFetch(uFrames, ivec2(row, 0), 0);
+      vec3 n = texelFetch(uFrames, ivec2(row, 1), 0).xyz, b = texelFetch(uFrames, ivec2(row, 2), 0).xyz;
+      vGlow = texelFetch(uFrames, ivec2(row, 3), 0).rgb;
+      vGlowFrom = n * texelFetch(uFrames, ivec2(row, 1), 0).w + b * texelFetch(uFrames, ivec2(row, 2), 0).w;
+      vec3 t = cross(n, b);
+      float arc = c.w, tip = step(position.x, uStart - .5), cap = max(tip, step(uEnd + .5, position.x));
+      float turn = arc * 17. + position.y * 2.0943951 + sin(arc * 1.7 + uSeed) * .25 + sin(arc * 8.) * .06;
+      float size = uThick * (1. + .03 * sin(arc * 15. + uSeed) + .02 * sin(arc * 37. + uSeed * 3.));
+      float lean = .026 * 17., inv = 1. / sqrt(1. + lean * lean);
+      vec2 o = vec2(cos(turn), sin(turn));
+      float a = position.z * 6.2831853, ca = cos(a), sa = sin(a);
+      vec3 l = vec3(o * ca + vec2(-o.y, o.x) * sa * inv, -sa * lean * inv);
+      P = c.xyz + ((n * o.x + b * o.y) * .026 + (n * l.x + b * l.y + t * l.z) * .031 * (1. - cap)) * size;
+      N = normalize(mix(n * l.x + b * l.y + t * l.z, t * (1. - 2. * tip), cap));
+      vWool = vec2(arc * 1.6, position.z + position.y * .23 + uSeed);
+      vCrease = ca;                                      // 1 = outside of the twist, -1 = its core
+    }
+    vec3 yarnP, yarnN;`;
+
+  class Yarn {
+    constructor(s, thick = 1) {
+      this.s = s;
+      this.data = new Float32Array(ROWS * 4 * 4);      // centre, normal, binormal, fairy light
+      this.map = new THREE.DataTexture(this.data, ROWS, 4, THREE.RGBAFormat, THREE.FloatType);
+      const own = { uFrames: { value: this.map }, uStart: { value: 0 }, uEnd: { value: 0 }, uSeed: { value: s * 1.37 }, uThick: { value: thick }, uLit: lit, uSoft: softness };
+      this.end = own.uEnd; this.begin = own.uStart;
+      this.material = new THREE.MeshPhysicalMaterial({ roughness: 0.78, sheen: settings.sheen, sheenRoughness: 0.6,
+        specularIntensity: 0.4, bumpMap: wool, bumpScale: settings.relief });
+      this.material.onBeforeCompile = m => {
+        Object.assign(m.uniforms, own);
+        m.vertexShader = m.vertexShader
+          .replace('#include <common>', '#include <common>\n' + YARN)
+          .replace('#include <uv_vertex>', '#include <uv_vertex>\nyarn(yarnP, yarnN); vBumpMapUv = vWool;')
+          .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = yarnN;')
+          .replace('#include <begin_vertex>', 'vec3 transformed = yarnP; vGlowFrom = normalMatrix * vGlowFrom; vHigh = (modelMatrix * vec4(yarnP, 1.)).y; vUnder = yarnN.y;')
+          .replace('void main() {', 'varying float vHigh; varying float vUnder;\nvoid main() {');
+        m.fragmentShader = m.fragmentShader
+          .replace('void main() {', 'uniform float uLit; varying vec3 vGlow; varying vec3 vGlowFrom; varying vec2 vWool; varying float vCrease; varying float vHigh; varying float vUnder;\nvoid main() {')
+          .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+            // Bulbs light the wool from their own side: each ply, groove and fibre keeps its shade.
+            float facing = dot(normal, normalize(vGlowFrom + vec3(0., .02, .05)));
+            float lamp = pow(clamp(facing * .62 + .38, 0., 1.), 1.7) * mix(.25, 1.25, fibre) * mix(.12, 1.15, smoothstep(-.2, .85, vCrease));
+            totalEmissiveRadiance += diffuseColor.rgb * vGlow * lamp * clamp((uLit - vHigh) / .5, 0., 1.);`)
+          .replace('#include <color_fragment>', `#include <color_fragment>
+            float fibre = texture2D(bumpMap, vBumpMapUv).r;
+            diffuseColor.rgb *= mix(.72, 1.18, fibre);
+            diffuseColor.rgb *= mix(.45, 1., smoothstep(-.35, .55, vCrease));
+            diffuseColor.rgb *= 1. - .4 * (1. - smoothstep(.0, .22, vHigh)) * smoothstep(.5, -.8, vUnder);`);
+      };
+      const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+      depth.onBeforeCompile = m => {
+        Object.assign(m.uniforms, own);
+        m.vertexShader = m.vertexShader.replace('#include <common>', '#include <common>\n' + YARN)
+          .replace('#include <begin_vertex>', 'yarn(yarnP, yarnN); vec3 transformed = yarnP;');
+      };
+      this.mesh = new THREE.Mesh(geometry, this.material);
+      this.mesh.customDepthMaterial = depth;
+      this.mesh.frustumCulled = false;
+      this.mesh.castShadow = this.mesh.receiveShadow = true;
+      scene.add(this.mesh);
+    }
+    color(hex) {
+      this.material.color.set(hex);
+      this.material.sheenColor.set(hex).lerp(new THREE.Color('#fff4df'), 0.4);
+    }
+    // Carry a cross-section along centres already in the texture, without flips.
+    frame(last) {
+      const c = this.data;
+      let nx = 1, ny = 0, nz = 0;
+      for (let r = 0; r <= last; r++) {
+        const a = Math.max(0, r - 1) * 4, b = Math.min(last, r + 1) * 4, o = (r + ROWS) * 4, q = o + ROWS * 4;
+        let x = c[b] - c[a], y = c[b + 1] - c[a + 1], z = c[b + 2] - c[a + 2], l = Math.hypot(x, y, z) || 1;
+        x /= l; y /= l; z /= l;
+        const d = nx * x + ny * y + nz * z;
+        nx -= d * x; ny -= d * y; nz -= d * z;
+        l = Math.hypot(nx, ny, nz) || 1;
+        nx /= l; ny /= l; nz /= l;
+        c[o] = nx; c[o + 1] = ny; c[o + 2] = nz;
+        c[q] = y * nz - z * ny; c[q + 1] = z * nx - x * nz; c[q + 2] = x * ny - y * nx;
+      }
+      this.end.value = last;
+      this.map.needsUpdate = true;
+    }
+    // Smooth the nodes with Catmull–Rom, and carry a frame down the thread without flips.
+    update() {
+      const { data } = this, { p, live } = ropes, base = this.s * CAP;
+      const tail = live - 1;
+      this.begin.value = ropes.top < TOP ? LEAD : 0;     // loose end once the yarn has run out
+      const last = LEAD + Math.ceil(tail * SUB);
+      let nx = 1, ny = 0, nz = 0;
+      for (let r = 0; r <= last; r++) {
+        const o = r * 4, f = Math.min((r - LEAD) / SUB, tail);
+        let tx = 0, ty = -1, tz = 0;
+        if (r < LEAD) {
+          const up = (LEAD - r) * LEAD_GAP;
+          data[o] = p[base * 3]; data[o + 1] = p[base * 3 + 1] + up; data[o + 2] = p[base * 3 + 2];
+          data[o + 3] = -up - ropes.travel - (ropes.first - SPACING);
+        } else {
+          const j = Math.min(Math.floor(f), live - 2), t = f - j;
+          const A = (base + Math.max(0, j - 1)) * 3, B = (base + j) * 3, C = B + 3, D = (base + Math.min(live - 1, j + 2)) * 3;
+          const T = [0, 0, 0];
+          for (let k = 0; k < 3; k++) {
+            const a = p[A + k], b = p[B + k], c = p[C + k], d = p[D + k];
+            const c2 = 2 * a - 5 * b + 4 * c - d, c3 = 3 * (b - c) + d - a;
+            data[o + k] = b + 0.5 * t * (c - a + t * (c2 + t * c3));
+            T[k] = c - a + t * (2 * c2 + 3 * t * c3);
+          }
+          data[o + 1] = Math.max(RADIUS * 0.98, data[o + 1]);
+          data[o + 3] = f * SPACING - ropes.travel - (f < 1 ? (1 - f) * (ropes.first - SPACING) : 0);
+          const l = Math.hypot(T[0], T[1], T[2]) || 1;
+          tx = T[0] / l; ty = T[1] / l; tz = T[2] / l;
+        }
+        const dot = nx * tx + ny * ty + nz * tz;
+        nx -= dot * tx; ny -= dot * ty; nz -= dot * tz;
+        let l = Math.hypot(nx, ny, nz);
+        if (l < 1e-5) { nx = -ty; ny = tx; nz = 0; l = Math.hypot(nx, ny) || 1; }
+        nx /= l; ny /= l; nz /= l;
+        const n = o + ROWS * 4, b = n + ROWS * 4;
+        data[n] = nx; data[n + 1] = ny; data[n + 2] = nz;
+        data[b] = ty * nz - tz * ny; data[b + 1] = tz * nx - tx * nz; data[b + 2] = tx * ny - ty * nx;
+      }
+      this.end.value = last;
+      this.map.needsUpdate = true;
+      geometry.setDrawRange(0, (last + 1) * PLIES * SIDES * 6);
+    }
+  }
+
+  const ropes = new Ropes();
+  const yarns = Array.from({ length: STRANDS }, (_, s) => new Yarn(s));
+
+  // -------------------------------------------------------------- inside and star
+  // A dark core behind the coils, revealed as they climb, keeps gaps from showing through.
+  const lid = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);
+  const coreMaterial = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, clippingPlanes: [lid] });
+  renderer.localClippingEnabled = true;
+  for (const { from, to, wind } of OUTLINE) if (wind) {
+    const pts = [0.12, 1].map(u => new THREE.Vector2(Math.max(0.02, from[0] + (to[0] - from[0]) * u - 0.17), from[1] + (to[1] - from[1]) * u));
+    scene.add(new THREE.Mesh(new THREE.LatheGeometry(pts, 48), coreMaterial));
+  }
+  // The star is wound from gold yarn beforehand. Once the tree is done it is lowered on its own
+  // thread, swinging a little, until the coiled cone beneath it slips over the tip like a cap.
+  const STAR_Y = 4.76, HANG = 4.5, DROP = 3.2;    // resting height, thread length to the pivot, way down
+  const even = raw => {                  // space points evenly along a line
+    const out = [raw[0]], gap = SPACING / SUB;
+    let gone = 0;
+    for (let i = 1; i < raw.length; i++) {
+      gone += Math.hypot(raw[i][0] - raw[i - 1][0], raw[i][1] - raw[i - 1][1], raw[i][2] - raw[i - 1][2]);
+      if (gone >= gap) { gone -= gap; out.push(raw[i]); }
+    }
+    return out;
+  };
+  const starPath = (() => {
+    const raw = [], corner = (i, k) => {
+      // A north star: four long points, four short ones between them.
+      const a = Math.PI / 2 + i * Math.PI / 8, R = (i % 2 ? 0.125 : i % 4 ? 0.265 : i % 8 ? 0.4 : 0.45) * k;
+      return [Math.cos(a) * R, Math.sin(a) * R];
+    };
+    [[1, -0.025], [0.97, 0.03], [0.76, -0.03], [0.72, 0.035], [0.48, 0], [0.24, 0.02], [0.95, 0.055]].forEach(([k, z], pass) => {
+      for (let i = 0; i < (pass === 6 ? 24 : 16); i++) {      // the last pass ends at the top point
+        const a = corner(i + 8, k), b = corner(i + 9, k);
+        for (let j = 0; j < 40; j++) {
+          const t = j / 40, x = pass * 7 + i + t;
+          raw.push([a[0] + (b[0] - a[0]) * t + 0.008 * wander(x * 1.7, 3), a[1] - HANG + (b[1] - a[1]) * t + 0.008 * wander(x * 1.7, 8), z + 0.015 * wander(x * 1.9, 5)]);
+        }
+      }
+    });
+    // Round the corners the way thick yarn would, then space the points evenly.
+    for (let n = 0; n < 10; n++) for (let i = 1; i < raw.length - 1; i++) for (let k = 0; k < 3; k++) raw[i][k] = (raw[i - 1][k] + raw[i][k] * 2 + raw[i + 1][k]) / 4;
+    return even(raw);
+  })();
+  const conePath = (() => {
+    const raw = [];
+    for (let u = 0; u <= 1; u += 0.002) {
+      const a = u * Math.PI * 2 * 7, R = 0.19 * (1 - u) ** 0.8 + 0.035;
+      raw.push([Math.cos(a) * R, 3.92 + u * 0.44 - STAR_Y - HANG, Math.sin(a) * R]);
+    }
+    return even(raw);
+  })();
+  const hung = new THREE.Group();        // turns about the point the thread hangs from
+  hung.rotation.order = 'YXZ';
+  scene.add(hung);
+  const spool = (points, thick) => {
+    const y = new Yarn(5, thick);
+    points.forEach((p, r) => { y.data.set(p, r * 4); y.data[r * 4 + 3] = r * SPACING / SUB; y.data.set([1.9, 1.35, 0.6], (r + ROWS * 3) * 4); });
+    y.frame(points.length - 1);
+    points.forEach((p, r) => {                                       // its glow falls from the upper left
+      const n = (r + ROWS) * 4, b = n + ROWS * 4, d = y.data;
+      d[n + 3] = d[n] * -0.45 + d[n + 1] * 0.55 + d[n + 2] * 0.7; d[b + 3] = d[b] * -0.45 + d[b + 1] * 0.55 + d[b + 2] * 0.7;
+    });
+    y.color('#efb02c');
+    hung.add(y.mesh);
+    return y;
+  };
+  const star = spool(starPath, 0.4), cone = spool(conePath, 0.6);
+  const cord = spool(Array.from({ length: 260 }, (_, i) => [0, 0.4 - HANG + i * SPACING / SUB, 0.02]), 0.4);
+  let show = 0;                          // seconds since the star set off
+  const LOWER = 3.2, WAIT = 0.35, LIFT = 1.3;
+  const starDone = () => show >= LOWER + WAIT + LIFT;
+  function placeStar() {
+    const t = Math.min(1, show / LOWER), up = Math.max(0, show - LOWER - WAIT) / LIFT;
+    hung.visible = show > 0;
+    hung.position.y = STAR_Y + HANG + DROP * (1 - t * t * (3 - 2 * t));
+    hung.rotation.z = 0.07 * (1 - t) ** 1.2 * Math.sin(show * 3.4);
+    cord.mesh.position.y = 4 * up * up;
+    cord.mesh.visible = up < 1;
+  }
+  placeStar();
+  function dress(dt) {
+    lid.constant = Math.max(0, ropes.wound ? 9 : ropes.spot(0, ropes.at)[1] - 0.2, lid.constant);
+    if (!ropes.wound || starDone()) return;
+    show += dt * Math.max(0.6, Math.min(2, settings.pace));
+    placeStar();
+    dirty = true;
+  }
+
+  // -------------------------------------------------------------- the cat, drawn by hand
+  // Every pose is inked afresh about eight times a second with a shaky pen, so the line "boils".
+  const CAT = 1.2;                      // size of the drawing in the scene
+  const pad = document.createElement('canvas'); pad.width = pad.height = 512;
+  const pen = pad.getContext('2d', { willReadFrequently: true });
+  const paper = new THREE.CanvasTexture(pad);
+  paper.colorSpace = THREE.SRGBColorSpace;
+  const catMaterial = new THREE.MeshBasicMaterial({ map: paper, transparent: true, side: THREE.DoubleSide, depthWrite: false, toneMapped: false, fog: false });
+  // True depth at the paws, so threads cross in front of them; the body leans out clear of the wool.
+  const leanOut = { value: 0.9 };
+  catMaterial.onBeforeCompile = m => {
+    m.uniforms.uLean = leanOut;
+    m.vertexShader = m.vertexShader.replace('#include <common>', '#include <common>\nuniform float uLean;').replace('#include <project_vertex>', `#include <project_vertex>
+      vec4 closer = projectionMatrix * vec4(mvPosition.xyz * (1. - uLean * smoothstep(.13, .3, uv.y) / length(mvPosition.xyz)), 1.);
+      gl_Position.z = closer.z / closer.w * gl_Position.w;`);
+  };
+  const cat = new THREE.Mesh(new THREE.PlaneGeometry(CAT, CAT, 1, 24), catMaterial);
+  cat.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: paper, alphaTest: 0.5, side: THREE.DoubleSide });
+  cat.castShadow = true;
+  cat.rotation.order = 'YXZ'; cat.renderOrder = 4; cat.visible = false;
+  scene.add(cat);
+  const DARK = '#3b2214', BROWN = ['#7a4a28', '#8d5a33', '#6a3e20', '#a56d3f', '#4c2d18'], SOOT = ['#4c2d18', '#3b2214', '#5d381e', '#7a4a28'], CREAM = ['#fbf4e6', '#efe2cc', '#fffaf0', '#d8c4a6'];
+  let shake = 0, count = 0, part = 0;
+  // "still" gives each stroke its home, "jog" the tremble that changes from drawing to drawing.
+  const hash = n => { const v = Math.sin(n * 12.9898) * 43758.5453; return v - Math.floor(v); };
+  const still = () => hash(++count), jog = a => (hash(++count + shake * 131.7) - 0.5) * 2 * a;
+  const pickTone = tones => tones[Math.floor(still() * tones.length)];
+  function spline(pts, closed, n = 6) {
+    const out = [], m = pts.length, at = i => closed ? pts[(i + m) % m] : pts[Math.max(0, Math.min(m - 1, i))];
+    for (let i = 0; i < (closed ? m : m - 1); i++) for (let k = 0; k < n; k++) out.push([0, 1].map(c => catmull(at(i - 1)[c], at(i)[c], at(i + 1)[c], at(i + 2)[c], k / n)));
+    if (!closed) out.push(pts[m - 1]);
+    return out;
+  }
+  const catmull = (a, b, c, d, t) => b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
+  function run(pts, w, color, alpha = 1) {
+    pen.globalAlpha = alpha; pen.strokeStyle = color; pen.lineWidth = w;
+    pen.beginPath(); pts.forEach(p => pen.lineTo(p[0], p[1])); pen.stroke(); pen.globalAlpha = 1;
+  }
+  // One dry crayon mark: a few thin, broken bristles side by side.
+  function crayon(x, y, angle, len, color, w = 3) {
+    const c = Math.cos(angle), d = Math.sin(angle), bow = (still() - 0.5) * len * 0.25;
+    for (let k = -1; k <= 1; k++) {
+      const o = k * w * 0.45 + jog(0.35), a = still() * 0.35 * len, b = len * (0.65 + still() * 0.4), m = (a + b) / 2;
+      run([[x + c * a - d * o, y + d * a + c * o], [x + c * m - d * (o + bow), y + d * m + c * (o + bow)], [x + c * b - d * o, y + d * b + c * o]], 0.8 + still() * 1.3, color, 0.6 + still() * 0.4);
+    }
+  }
+  const inside = (P, x, y) => { let hit = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) if (P[i][1] > y !== P[j][1] > y && x < (P[j][0] - P[i][0]) * (y - P[i][1]) / (P[j][1] - P[i][1]) + P[i][0]) hit = !hit; return hit; };
+  // A shape scribbled full of fur, with tufts breaking its edge and a loose dark line round it.
+  function fur(pts, { tones = BROWN, dir = () => 1.5, n = 60, len = 13, tuft = 8, edge = 0.7, sharp }) {
+    count = ++part * 4000;
+    const P = (sharp ? spline(pts, true, 6).map((p, i) => { const a = pts[Math.floor(i / 6)], b = pts[(Math.floor(i / 6) + 1) % pts.length], t = i % 6 / 6; return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; }) : spline(pts, true)).map(p => [p[0] + jog(0.6), p[1] + jog(0.6)]);
+    pen.beginPath(); P.forEach(p => pen.lineTo(...p)); pen.fillStyle = tones[0]; pen.globalAlpha = 0.96; pen.fill(); pen.globalAlpha = 1;
+    const xs = P.map(p => p[0]), ys = P.map(p => p[1]), x0 = Math.min(...xs), y0 = Math.min(...ys), w = Math.max(...xs) - x0, h = Math.max(...ys) - y0, cx = x0 + w / 2, cy = y0 + h / 2;
+    for (let i = 0; i < n; i++) {
+      count = part * 4000 + 200 + i * 30;
+      const x = x0 + still() * w, y = y0 + still() * h;
+      if (inside(P, x, y)) { const a = dir(x, y) + (still() - 0.5) * 0.6, l = len * (0.5 + still()); crayon(x - Math.cos(a) * l / 2, y - Math.sin(a) * l / 2, a, l, pickTone(tones)); if (tones !== CREAM && still() < 0.3) crayon(x, y, a, l * 1.1, DARK, 1.6); }
+    }
+    P.forEach(([x, y], i) => {
+      count = part * 4000 + 3000 + i * 14;
+      if (tuft && still() < 0.75) {
+        const out = Math.atan2(y - cy, x - cx), d = dir(x, y), a = Math.atan2(Math.sin(out) + Math.sin(d) * 0.8, Math.cos(out) + Math.cos(d) * 0.8) + (still() - 0.5) * 0.7, l = tuft * (0.5 + still());
+        run([[x - Math.cos(a) * 3, y - Math.sin(a) * 3], [x + Math.cos(a) * l + jog(0.6), y + Math.sin(a) * l + jog(0.6)]], 1 + still() * 1.3, pickTone(tones));
+      }
+      if (edge && still() < edge) { const q = P[(i + 1) % P.length], k = P[(i + 2) % P.length]; run([[x + jog(0.8), y + jog(0.8)], q, [k[0] + jog(0.8), k[1] + jog(0.8)]], 1 + still() * 1.1, DARK, 0.85); }
+    });
+  }
+  // Legs and tails: strokes that follow the limb, shaggier where "shag" says so.
+  function limb(w, pts, tones = BROWN, paw, shag = 3) {
+    count = ++part * 4000;
+    const P = spline(pts, false, 6), m = P.length;
+    const off = (i, o) => { const a = P[Math.max(0, i - 1)], b = P[Math.min(m - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [P[i][0] - (b[1] - a[1]) / l * o, P[i][1] + (b[0] - a[0]) / l * o]; };
+    const wisp = shag > 5;
+    if (wisp) for (let i = 0; i < m - 1; i++) run([P[i], P[i + 1]], w * (0.85 - 0.6 * i / m), tones[0]); else run(P, w * 0.86, tones[0]);
+    if (wisp) for (let k = 0; k < 16; k++) {                                     // frayed tip
+      const i = Math.floor(m * (0.45 + still() * 0.5)), q = P[m - 1], o = P[Math.max(0, m - 4)], a = Math.atan2(q[1] - o[1], q[0] - o[0]) + (still() - 0.5) * 0.9, l = 9 + still() * 11;
+      run([off(i, (still() - 0.5) * w * 0.8), [q[0] + jog(2), q[1] + jog(2)], [q[0] + Math.cos(a) * l * 0.7, q[1] + Math.sin(a) * l * 0.7]], 1 + still() * 1.4, still() < 0.5 ? DARK : pickTone(tones));
+    }
+    for (let k = 0; k < w * 1.5; k++) {
+      const o = (still() - 0.5) * w * 1.08 + jog(0.4), i0 = Math.floor(still() * m * 0.6), i1 = Math.min(m - 1, i0 + 4 + Math.floor(still() * m * 0.6));
+      run(Array.from({ length: i1 - i0 + 1 }, (_, i) => off(i0 + i, o)), 0.9 + still() * 1.5, still() < 0.28 ? DARK : pickTone(tones), 0.65 + still() * 0.35);
+    }
+    for (let k = 0; k < m * 0.7; k++) { const i = 1 + Math.floor(still() * (m - 2)), [x, y] = off(i, (still() - 0.5) * w * 0.9), q = P[i + 1] || P[i], a = Math.atan2(q[1] - P[i - 1][1], q[0] - P[i - 1][0]) + (still() - 0.5) * 0.8; crayon(x, y, a, 9 + still() * 6, pickTone(tones), 2.4); }
+    for (const d of [-1, 1]) {
+      for (let i = 1; i < m; i++) if (still() < 0.8) { const a = off(i - 1, d * w * 0.42), b = off(i, d * (w * 0.5 + still() * shag)); run([a, b], 1 + still() * 1.2, still() < 0.6 ? pickTone(tones) : DARK); }
+      const i = Math.floor(still() * 4); run(Array.from({ length: m - i }, (_, k) => off(i + k, d * w * 0.5 + jog(0.5))), 1.2, DARK, 0.8);
+    }
+    if (paw) {
+      const [x, y] = P[m - 1];
+      fur([[x - 7, y - 4], [x + 5, y - 5], [x + 7, y + 4], [x - 7, y + 5]], { tones: CREAM, n: 10, len: 7, tuft: 3, edge: 0.6 });
+      for (const o of [-2.5, 2]) run([[x + o, y + 1], [x + o + jog(0.4), y + 6]], 1.1, DARK);
+    }
+  }
+  const floorLine = (a, b, y) => { count = ++part * 4000; for (let x = a; x < b; x += 5) run([[x + jog(1.5), y + jog(1)], [x + 3 + still() * 6, y + jog(1.2)]], 0.8 + still() * 1.6, DARK, 0.35 + still() * 0.4); };
+  let gaze = 0;                         // -1 ahead, 0 at you, 1 behind
+  // Pointed ears, and eyes scratched in with the same blunt crayon as the fur.
+  function head(x, y, open, look = 0) {
+    const radial = (px, py) => Math.atan2(py - y, px - x);
+    fur([[x - 27, y + 2], [x - 29, y - 22], [x - 25, y - 43], [x - 14, y - 32], [x - 4, y - 18]], { sharp: true, n: 30, dir: () => -1.7, len: 13, tuft: 2.5, edge: 0.8 });
+    fur([[x + 4, y - 18], [x + 14, y - 32], [x + 25, y - 43], [x + 29, y - 22], [x + 27, y + 2]], { sharp: true, tones: SOOT, n: 30, dir: () => -1.4, len: 13, tuft: 2.5, edge: 0.8 });
+    count = ++part * 4000;
+    for (let i = 0; i < 4; i++) { crayon(x - 21 + still() * 3, y - 15 - i * 3, -1.7, 11, '#e3a593', 2); crayon(x + 20 + still() * 3, y - 15 - i * 3, -1.4, 11, '#d8937f', 2); }
+    fur([[x - 30, y + 2], [x - 22, y - 17], [x, y - 23], [x + 22, y - 17], [x + 30, y + 2], [x + 25, y + 17], [x + 10, y + 24], [x - 10, y + 24], [x - 25, y + 17]], { n: 110, dir: radial, len: 11, tuft: 5, edge: 0.3 });
+    fur([[x + 5, y - 20], [x + 20, y - 15], [x + 28, y + 1], [x + 22, y + 9], [x + 9, y + 2]], { tones: SOOT, n: 34, dir: radial, len: 9, tuft: 2, edge: 0 });
+    fur([[x - 3, y - 21], [x + 4, y - 21], [x + 5, y - 2], [x + 19, y + 10], [x + 10, y + 22], [x - 10, y + 22], [x - 19, y + 10], [x - 4, y - 2]], { tones: CREAM, n: 64, dir: radial, len: 8, tuft: 2.5, edge: 0 });
+    count = ++part * 4000;
+    for (const d of [-1, 1]) {
+      const ex = x + d * 13, ey = y - 2, W = d < 0 ? 9.2 : 8.2, H = d < 0 ? 6.4 : 5.6;     // never quite a pair
+      // A lopsided almond, tilted up at the outer corner.
+      const rim = wob => [[-1, 0.25], [-0.5, -0.75], [0.15, -1], [0.8, -0.6], [1.05, -0.1], [0.5, 0.75], [-0.35, 0.85]].map(([u, v]) => [ex + d * u * W + jog(wob), ey + v * H - u * 1.6 + jog(wob)]);
+      if (open > 0.5) {
+        pen.save(); pen.beginPath(); spline(rim(0.3), true, 4).forEach(p => pen.lineTo(...p)); pen.closePath();
+        pen.fillStyle = '#e9dcc0'; pen.fill(); pen.clip();
+        for (let i = 0; i < 9; i++) crayon(ex - W + still() * 4, ey - H + i * 1.6, -0.35 + still() * 0.3, W * 1.7, i % 3 ? '#fffaf0' : '#d9c9a4', 1.8);
+        const px = ex + (gaze || (d < 0 ? 0.2 : -0.1)) * 3.4;
+        for (let i = 0; i < 7; i++) run([[px + jog(0.5) + (still() - 0.5) * 3.6, ey - H * 0.72 + jog(0.6)], [px + jog(0.6) + (still() - 0.5) * 3.6, ey + H * 0.66 + jog(0.6)]], 1.7, '#170d07');
+        pen.restore();
+        for (let i = 0; i < 2; i++) run(spline(rim(0.9), true, 4), 1.2, '#1c110a', 0.9);
+        for (let i = 0; i < 3; i++) run([[ex - d * (W + 1.5) + jog(0.7), ey + 1.5 + jog(0.7)], [ex - d * W * 0.2 + jog(0.6), ey - H * 0.8 + jog(0.5)], [ex + d * (W + 3) + jog(1), ey - H * 0.65 - 1.5 + jog(0.8)]], 1.7, '#1c110a');  // heavy lid
+      } else {
+        for (let i = 0; i < 6; i++) crayon(ex - 7, ey - 4 + i * 2, 0.05, 13, d < 0 ? '#a56d3f' : '#8d5a33', 2.2);
+        for (let i = 0; i < 3; i++) run([[ex - 8 + jog(1), ey + jog(0.9)], [ex + jog(1), ey + 3.4 + jog(0.7)], [ex + 8 + jog(1), ey - 0.5 + jog(0.9)]], 1.4, '#1c110a');
+      }
+    }
+    for (let i = 0; i < 4; i++) crayon(x - 3.5 + i * 0.6, y + 6.6 + i, 0, 7 - i * 1.4, '#c4705f', 1.4);
+    for (let i = 0; i < 2; i++) { run([[x + jog(0.5), y + 10], [x + jog(0.5), y + 13]], 1.3, DARK); run([[x - 8 + jog(0.8), y + 13.5 + jog(0.8)], [x - 3 + jog(0.6), y + 15.5 + jog(0.5)], [x + jog(0.4), y + 13], [x + 4 + jog(0.6), y + 15 + jog(0.5)], [x + 7 + jog(0.8), y + 14 + jog(0.8)]], 1.3, DARK); }
+    const wire = settings.night ? '#e8d6b8' : DARK;
+    for (const d of [-1, 1]) for (let i = 0; i < 3; i++) run([[x + d * 20, y + 9 + i * 3], [x + d * 34, y + 5 + i * 5 + jog(0.8)], [x + d * (46 + still() * 7), y + 1 + i * 8 + jog(1.4)]], 1.1, wire, 0.9);
+  }
+  const POSES = {
+    held(a) {                            // dangling by the scruff
+      const t = Math.sin(a) * 5, u = Math.cos(a) * 5;
+      limb(12, [[6, 48], [16, 66], [8 + t, 82], [20 + t * 2, 100]], SOOT, false, 6);
+      limb(12, [[14, 38], [20, 56], [17 + u, 76]], SOOT, true); limb(11, [[14, 0], [27, 12], [28 - t, 30]], SOOT, true);
+      fur([[-16, -14], [12, -16], [22, 12], [22, 42], [8, 54], [-12, 52], [-22, 34], [-20, 8]], { n: 150, dir: () => 1.5, len: 17, tuft: 5 });
+      fur([[-10, -6], [8, -6], [12, 20], [6, 42], [-10, 40], [-13, 14]], { tones: CREAM, n: 56, dir: () => 1.5, len: 13, tuft: 4, edge: 0 });
+      limb(12, [[-12, 40], [-18, 58], [-15 - u, 78]], BROWN, true); limb(11, [[-14, 0], [-27, 14], [-27 + t, 32]], BROWN, true);
+      head(-1, -40, 1);
+    },
+    walk(a) {                            // side view, heading left
+      const p = Math.sin(a), c = Math.cos(a), up = Math.abs(c) * 3;
+      floorLine(-66, 84, 84);
+      limb(11, [[-18, 28], [-20 + p * 12, 54], [-23 + p * 24, 78 - Math.max(0, c) * 9]], SOOT, true); limb(11, [[42, 28], [46 - p * 12, 54], [41 - p * 24, 78 - Math.max(0, -c) * 9]], SOOT, true);
+      limb(12, [[56, 12 - up], [82, 2 - up], [84 + p * 5, -28], [98 + p * 7, -58]], BROWN, false, 6);
+      fur([[-40, 2 - up], [0, -9 - up], [44, -10 - up], [68, 12 - up], [58, 40 - up], [6, 42 - up], [-34, 42 - up]], { n: 150, dir: () => 0.35, len: 18, tuft: 5 });
+      fur([[8, -10 - up], [36, -10 - up], [40, 12 - up], [22, 22 - up], [8, 8 - up]], { tones: CREAM, n: 46, dir: () => 0.4, len: 13, tuft: 5, edge: 0 });
+      fur([[-34, 18 - up], [-14, 30 - up], [20, 36 - up], [6, 45 - up], [-34, 42 - up]], { tones: CREAM, n: 40, dir: () => 0.6, len: 12, tuft: 6, edge: 0.15 });
+      limb(12, [[-30, 30], [-30 - p * 12, 54], [-34 - p * 24, 79 - Math.max(0, -c) * 9]], BROWN, true); limb(13, [[50, 26], [55 + p * 12, 54], [50 + p * 24, 79 - Math.max(0, c) * 9]], BROWN, true);
+      head(-52, -10 - up, 1, -1.4);
+    },
+    sit(a) {                             // bolt upright, tail out along the floor
+      const t = Math.sin(a);
+      floorLine(-58, 104, 86);
+      limb(12, [[26, 76], [48, 80], [68, 77 - t * 3], [88, 74 - t * 8]], SOOT, false, 6);
+      fur([[-16, -8], [12, -8], [30, 16], [42, 52], [40, 82], [0, 86], [-24, 84], [-22, 40]], { n: 190, len: 21, tuft: 5, dir: () => 1.6 });
+      fur([[16, 6], [30, 22], [38, 48], [22, 52], [12, 28]], { tones: SOOT, n: 40, len: 16, tuft: 0, edge: 0 });
+      fur([[-18, 0], [2, 0], [4, 30], [-4, 58], [-18, 56], [-21, 28]], { tones: CREAM, n: 70, len: 15, tuft: 5, edge: 0.15 });
+      limb(12, [[-14, 44], [-16, 62], [-20, 80]], BROWN, true); limb(12, [[4, 46], [3, 64], [0, 81]], BROWN, true);
+      head(-6, -30, 1, a > 3 ? -1.6 : 0);
+    },
+    crouch(a) {                          // gathered up, about to spring
+      const t = Math.sin(a) * 4;
+      limb(12, [[58, 56], [80, 50], [92, 32 + t], [88, 12 + t]], SOOT, false, 6);
+      fur([[-34, 34], [0, 30], [42, 20], [66, 42], [64, 74], [10, 81], [-30, 76]], { n: 150, dir: () => 0.3, len: 17, tuft: 5 });
+      fur([[8, 29], [36, 22], [44, 42], [26, 52], [10, 44]], { tones: CREAM, n: 46, dir: () => 0.5, len: 12, tuft: 3, edge: 0 });
+      fur([[-32, 56], [-14, 60], [4, 72], [-10, 80], [-30, 76]], { tones: CREAM, n: 30, dir: () => 0.7, len: 10, tuft: 3, edge: 0 });
+      limb(13, [[46, 56], [62, 68], [46, 80]], BROWN, true); limb(12, [[-22, 64], [-28, 72], [-34, 80]], BROWN, true); limb(12, [[-10, 68], [-12, 74], [-16, 81]], SOOT, true);
+      head(-44, 26, 1, -1);
+    },
+    leap(a) {                            // full stretch
+      const t = Math.sin(a) * 5;
+      limb(12, [[60, 0], [82, 8], [100, 24 + t]], SOOT, false, 6);
+      limb(12, [[46, 10], [66, 28], [88, 36 - t]], SOOT, true); limb(12, [[-26, 6], [-50, 18], [-72, 20 + t]], SOOT, true);
+      fur([[-38, -12], [0, -19], [44, -14], [66, 4], [52, 23], [4, 21], [-34, 15]], { n: 150, dir: () => 0.1, len: 19, tuft: 5 });
+      fur([[4, -18], [34, -16], [38, 4], [18, 10], [6, 0]], { tones: CREAM, n: 46, dir: () => 0.1, len: 13, tuft: 3, edge: 0 });
+      fur([[-32, 6], [0, 13], [30, 15], [4, 24], [-32, 17]], { tones: CREAM, n: 34, dir: () => 0.1, len: 12, tuft: 3, edge: 0 });
+      limb(13, [[50, 6], [74, 18], [96, 18 - t]], BROWN, true); limb(12, [[-28, 0], [-56, 6], [-82, 2 + t]], BROWN, true);
+      head(-46, -20, 1, -1.5);
+    },
+    rest(a, open) {                      // flopped across the arms of the star
+      const b = Math.sin(a) * 2, t = Math.sin(a + 1.2);
+      limb(12, [[62, 16], [84, 24], [84 + t * 4, 50], [76 + t * 13, 80]], SOOT, false, 6);
+      limb(13, [[30, 22], [32, 38], [30, 54 - t]], BROWN, true);
+      fur([[-34, 0], [0, -22 - b], [40, -26 - b], [72, -8 - b], [76, 22], [38, 33], [-10, 33], [-40, 29]], { n: 200, dir: x => 0.5 + x * 0.012, len: 18, tuft: 5 });
+      fur([[12, -24 - b], [42, -26 - b], [48, -4 - b], [30, 8], [14, -4]], { tones: CREAM, n: 56, dir: () => 1, len: 13, tuft: 5, edge: 0 });
+      fur([[50, -20 - b], [68, -8 - b], [73, 14], [56, 16]], { tones: SOOT, n: 34, dir: () => 1.2, len: 13, tuft: 0, edge: 0 });
+      limb(13, [[-22, 24], [-26, 40], [-25, 58 + t]], BROWN, true); limb(13, [[2, 26], [3, 38], [5, 49]], SOOT, true);
+      head(-42, open > 0.5 ? -8 : 1 + b * 0.4, open, 0);
+    }
+  };
+  // Each pose is a short flipbook. A page is drawn the first time it is needed, then kept.
+  const FRAMES = { held: 6, walk: 8, crouch: 4, leap: 4, sit: 6, rest: 16 }, pages = new Map();
+  function sketch(pose, a, open, time = 0) {
+    const n = FRAMES[pose], k = ((Math.round(a / (Math.PI * 2) * n) % n) + n) % n, name = pose + k + (open > 0.5) + settings.night + (open > 0.5 ? gaze : '');
+    const fit = () => { pen.setTransform(512 / 224, 0, 0, 512 / 224, 256, 256); pen.lineCap = pen.lineJoin = 'round'; };
+    pen.setTransform(1, 0, 0, 1, 0, 0); pen.clearRect(0, 0, 512, 512);
+    if (pages.has(name)) pen.drawImage(pages.get(name), 0, 0);
+    else {
+      count = part = 0; shake = k % 4; fit();
+      POSES[pose](k / n * Math.PI * 2, open);
+      const page = document.createElement('canvas'); page.width = page.height = 512;
+      page.getContext('2d').drawImage(pad, 0, 0);
+      pages.set(name, page);
+    }
+    if (pose === 'rest' && open <= 0.5) {
+      fit();
+      for (let i = 0; i < 3; i++) {                                                  // z z z
+        const u = (time * 0.13 + i / 3) % 1, h = -34 - u * 48, z = 4 + u * 5, x = 6 + u * 44 + Math.sin(u * 7) * 5;
+        run([[x - z, h - z], [x + z, h - z + 1], [x - z, h + z], [x + z + 1, h + z]], 2.6, settings.night ? '#fff1cf' : DARK, Math.sin(u * Math.PI));
+      }
+    }
+    paper.needsUpdate = true; inkedPose = pose;
+  }
+  let inkedPose = '';
+
+  // -------------------------------------------------------------- the story after the star
+  let girth = [];                        // how far the yarn reaches out, by height
+  function measure() {
+    const bins = Array.from({ length: 46 }, () => []);
+    for (let s = 0; s < STRANDS; s++) for (let n = 0; n < ropes.live; n++) {
+      const j = (s * CAP + n) * 3, b = bins[Math.floor(ropes.p[j + 1] * 10)];
+      b?.push(Math.hypot(ropes.p[j], ropes.p[j + 2]));
+    }
+    const wide = bins.map(b => b.sort((x, y) => x - y)[Math.floor(b.length * 0.85)] || 0.2);
+    girth = wide.map((_, i) => { const w = wide.slice(Math.max(0, i - 2), i + 3); return w.reduce((x, y) => x + y) / w.length; });
+  }
+  const reachAt = y => { const f = Math.max(0, Math.min(44.99, y * 10 - 0.5)), i = Math.floor(f); return girth[i] + (girth[i + 1] - girth[i]) * (f - i); };
+  const ease = t => t * t * (3 - 2 * t), clamp01 = t => Math.max(0, Math.min(1, t));
+  // Up the outline: twice on the right, across the front, twice on the left, then the tip of the star.
+  // Every landing is on a real thread, which sinks, carries the cat, and springs back when it leaves.
+  const LEDGES = [[1, 1.2, 0.6], [1, 2.02, 0.7], [-1, 2.74, 1.3], [-1, 3.42, 0.6]], FOOT = CAT * 84 / 224, BELLY = CAT * 33 / 224;
+  const WALK = 3.2, SIT = 1, HOP = 0.62;
+  const ON = WALK + SIT + (LEDGES.length + 1) * HOP + LEDGES.reduce((a, l) => a + l[2], 0);
+  let told = 0, inked = -1, mood = null, plans = [], pokes = 0, bored = 0, sway = 0, swayAt = 0, flip = false;
+  const body = new THREE.Vector3(), goal = new THREE.Vector3(), speed = new THREE.Vector3(), aim = new THREE.Vector3();
+  function place(out, x, y, z) { const t = yaw(); return out.set(x * Math.cos(t) + z * Math.sin(t), y, z * Math.cos(t) - x * Math.sin(t)); }
+  const sideways = v => { const t = yaw(); return v.x * Math.cos(t) - v.z * Math.sin(t); };
+  // The nearest thread to a point becomes the foothold.
+  function foothold(x, y, z) {
+    const { p } = ropes, o = place(new THREE.Vector3(), x, y, z);
+    let best = Infinity, node = 0;
+    for (let s = 0; s < STRANDS; s++) for (let n = 6; n < ropes.live - 6; n++) {
+      const j = (s * CAP + n) * 3, d = (p[j] - o.x) ** 2 + ((p[j + 1] - y) * 1.3) ** 2 + (p[j + 2] - o.z) ** 2;
+      if (d < best) { best = d; node = j; }
+    }
+    return { on: 'yarn', node, x: p[node], y: p[node + 1], z: p[node + 2] };
+  }
+  const floorAt = v => ({ on: 'floor', x: v.x, z: v.z });
+  const PERCH = { on: 'star' };
+  function centre(spot, out) {
+    const { p } = ropes;
+    if (spot.on === 'yarn') return out.set(p[spot.node], p[spot.node + 1] + FOOT - 0.045, p[spot.node + 2]);
+    if (spot.on === 'thread') return out.set(p[spot.node], p[spot.node + 1] + 0.12, p[spot.node + 2]);
+    if (spot.on === 'floor') return out.set(spot.x, FOOT - 0.02, spot.z);
+    return place(out, -0.07 - sway * 0.75, STAR_Y + 0.47 + BELLY - 0.035, 0.1);
+  }
+  function act(name, more = {}) {
+    mood = { name, t: 0, ...more };
+    ropes.paws = name === 'wait' && more.at.on === 'yarn' ? { x: more.at.x, y: more.at.y, z: more.at.z, sag: 0.2 } : null;
+  }
+  function next() { const p = plans.shift(); if (p) p(); else act('sleep', { at: PERCH }); }
+  const wait = (at, time) => act('wait', { at, time });
+  function hop(to, lift = 0.38, time = HOP, then = next) {
+    const from = body.clone();
+    centre(to, goal);
+    const a = sideways(from), b = sideways(goal), cross = Math.abs(a - b) > 1 && to.on === 'yarn' && from.y > 1;
+    if (mood?.at?.on === 'yarn') {       // the thread it pushes off from recoils
+      const j = mood.at.node, d = aim.copy(goal).sub(from).normalize();
+      ropes.kick(ropes.p[j], ropes.p[j + 1], ropes.p[j + 2], -d.x * 5, -3.5, -d.z * 5);
+    }
+    if (mood?.at?.on === 'star') swayAt = told, swayBy = 0.09;
+    if (Math.abs(b - a) > 0.15) flip = b > a;
+    act('hop', { from, to, lift, time, cross, then });
+  }
+  let swayBy = 0;
+  // Everything still above the cat on the way to the star.
+  function climb(y) {
+    plans = LEDGES.filter(l => l[1] > y + 0.3).flatMap(([d, h, time]) => { let at; return [() => { const R = reachAt(h); at = foothold(d * (R - 0.02), h, R * 0.3); hop(at); }, () => wait(at, time)]; });
+    plans.push(() => hop(PERCH));
+  }
+  function stroll() {                    // back to the foot of the tree
+    const from = body.clone(), to = place(new THREE.Vector3(), 1.35, FOOT - 0.02, 1);
+    flip = sideways(to) > sideways(from);
+    act('walk', { from, to, time: Math.max(0.3, from.distanceTo(to) / 1.1) });
+    plans = [() => wait(floorAt(to), SIT)];
+    const go = plans[0]; plans = [go, () => { climb(0); next(); }];
+  }
+  function touchDown(spot) {
+    if (spot.on === 'yarn') { const j = spot.node, p = ropes.p; ropes.kick(p[j], p[j + 1], p[j + 2], 0, -5.5, 0); }
+    if (spot.on === 'star') { swayAt = told; swayBy = 0.14; }
+  }
+  function drop() { act('fall'); }
+  // A poke wakes it with a jump. Keep poking and it leaves in a huff, then climbs back.
+  function poke() {
+    if (!mood || (mood.name !== 'sleep' && mood.name !== 'wait')) return;
+    const at = mood.at;
+    if (++pokes >= 3 && at.on === 'star') {
+      pokes = 0;
+      const [d, h] = LEDGES[1], side = Math.random() < 0.5 ? d : -d, R = reachAt(h), to = foothold(side * (R - 0.02), h, R * 0.3);
+      hop(to, 0.5, 0.8); plans = [() => wait(to, 1.8), () => { climb(h); next(); }];
+    } else { const rest = plans, was = mood; hop(at, 0.2, 0.36, () => { plans = rest; act(was.name, { at, time: 0.9 }); }); }
+  }
+  function tale(dt) {
+    if (!told) {
+      measure(); pokes = 0; flip = false; bored = 0; swayBy = 0;
+      place(body, 4.35, FOOT - 0.02, 1); stroll(); mood.time = WALK;
+    }
+    told += dt; mood.t += dt; bored += dt;
+    sway = swayBy * Math.exp(-(told - swayAt) * 2.2) * Math.sin((told - swayAt) * 11);
+    bendStar(sway);
+    let { name, t } = mood, pose = 'sit', a = t * 4, open = 1, tilt = 0, squash = 0;
+    if (name === 'walk') {
+      const u = Math.min(1, t / mood.time);
+      body.lerpVectors(mood.from, mood.to, u); pose = 'walk'; a = t * 9;
+      if (u >= 1) next();
+    } else if (name === 'hop') {
+      const u = Math.min(1, t / mood.time), { from, to, lift, cross } = mood;
+      centre(to, goal);
+      body.lerpVectors(from, goal, u); body.y += 4 * lift * u * (1 - u);
+      if (cross) { const z = Math.sin(u * Math.PI) * 0.9, w = yaw(); body.x += Math.sin(w) * z; body.z += Math.cos(w) * z; }
+      const rise = goal.y - from.y + 4 * lift * (1 - 2 * u), run = Math.hypot(goal.x - from.x, goal.z - from.z) + 0.25;
+      tilt = Math.max(-0.6, Math.min(0.85, Math.atan2(rise, run))) * (1 - u ** 4); pose = to.on === 'star' && from.distanceTo(goal) < 0.1 ? 'rest' : 'leap'; a = u * 6;
+      if (pose === 'rest') tilt = 0;
+      if (u >= 1) { touchDown(to); mood.then(); }
+    } else if (name === 'wait') {
+      const { at, time } = mood;
+      centre(at, goal); body.lerp(goal, 1 - Math.exp(-dt * 22));
+      squash = Math.max(0, 1 - t / 0.2) * 0.14;
+      pose = t < 0.22 || time - t < 0.3 ? 'crouch' : 'sit';
+      open = time > 1.2 && t > 0.6 && t < 0.72 ? 0 : 1;
+      if (at.on === 'yarn' && Math.hypot(ropes.p[at.node] - at.x, ropes.p[at.node + 1] - at.y, ropes.p[at.node + 2] - at.z) > 0.75) { speed.set(0, 0, 0); drop(); }   // its thread was pulled away
+      else if (t >= time) next();
+    } else if (name === 'sleep') {
+      centre(PERCH, goal); body.lerp(goal, 1 - Math.exp(-dt * 22));
+      pose = 'rest'; a = told * 0.9; open = t < 1.8 && !(t > 0.9 && t < 1.05) ? 1 : 0;
+      squash = Math.max(0, 1 - t / 0.25) * 0.1; tilt = 0; flip = false;
+      if (t > 6) pokes = 0;
+    } else if (name === 'held') {
+      const was = sideways(body), high = body.y;
+      body.lerp(aim.copy(mood.to), 1 - Math.exp(-dt * 18));
+      const vx = (sideways(body) - was) / Math.max(dt, 0.004), vy = (body.y - high) / Math.max(dt, 0.004);
+      mood.vx = (mood.vx || 0) * 0.8 + vx * 0.2; mood.vy = (mood.vy || 0) * 0.8 + vy * 0.2;
+      tilt = Math.max(-0.7, Math.min(0.7, mood.vx * 0.16)); flip = false; pose = 'held'; a = t * 7;
+      // Dangling paws ruffle whatever they brush past.
+      const x = sideways(body), y = body.y - 0.3, R = reachAt(y);
+      if (y > 0.7 && y < 4 && Math.abs(x) < R + 0.15 && Math.hypot(mood.vx, mood.vy) > 0.5) {
+        place(goal, x, y, Math.sqrt(Math.max(0, R * R - x * x)));
+        const k = Math.min(1, dt * 14), w = yaw(), f = Math.max(-5, Math.min(5, mood.vx)) * k;
+        ropes.kick(goal.x, goal.y, goal.z, f * Math.cos(w), Math.max(-5, Math.min(5, mood.vy)) * k, -f * Math.sin(w), 0.07);
+      }
+    } else {                             // falling: it catches the tree if it can
+      speed.y -= 9 * dt; body.addScaledVector(speed, dt);
+      pose = 'leap'; a = t * 14; tilt = Math.max(-0.7, Math.min(0.5, speed.y * 0.14));
+      const x = sideways(body), y = body.y - FOOT, R = reachAt(Math.max(0, y)), land = () => { touchDown(mood.at); mood.t = 0; };
+      if (Math.abs(x) < 0.4 && Math.abs(body.y - STAR_Y - 0.6) < 0.45) { act('sleep', { at: PERCH }); land(); }
+      else if (t > 0.12 && y > 0.8 && y < 3.7 && Math.abs(x) < R + 0.12) {
+        const c = Math.max(-R, Math.min(R, x)), to = foothold(c, y, Math.sqrt(R * R - c * c));
+        wait(to, 1.8); plans = [() => { climb(y); next(); }]; land();
+      } else if (body.y <= FOOT) {
+        body.y = FOOT - 0.02;
+        const z = Math.max(1.5, body.x * Math.sin(yaw()) + body.z * Math.cos(yaw()));
+        wait(floorAt(place(new THREE.Vector3(), Math.max(-3, Math.min(3, x)), 0, z)), 1.1); plans = [stroll];
+      }
+    }
+    // A thread being dragged about is irresistible.
+    if (ropes.grab && finger !== null && told > ON && bored > 3 && (mood.name === 'sleep' || mood.name === 'wait')) {
+      if ((tease += dt) > 0.5) {
+        const node = ropes.grab.i * 3;
+        tease = 0; bored = 0; plans = [];
+        hop({ on: 'thread', node }, 0.35, 0.6, () => {
+          const p = ropes.p; ropes.kick(p[node], p[node + 1], p[node + 2], (flip ? 1 : -1) * 6 * Math.cos(yaw()), -6, (flip ? -1 : 1) * 6 * Math.sin(yaw()), 0.2);
+          speed.set(0, 0.6, 0); drop();
+        });
+      }
+    } else tease = 0;
+    if (told > ON + 2.6 && told - dt <= ON + 2.6) { hangLights(); setNight(true); }
+    // Awake, it watches the pointer.
+    const seen = proj.copy(body).project(camera), dx = pointerX - seen.x;
+    const see = pointerX > 1 ? -1 : Math.abs(dx) < 0.12 ? 0 : Math.sign(dx) * (flip ? -1 : 1);
+    const turned = see !== gaze; gaze = see;
+    leanOut.value = mood.name === 'held' || mood.name === 'fall' || mood.name === 'hop' ? 1.2 : 0.9;
+    cat.visible = true;
+    cat.scale.set(flip ? -1 - squash : 1 + squash, 1 - squash, 1);
+    cat.position.copy(body); cat.position.y -= squash * (pose === 'rest' ? BELLY : FOOT);
+    cat.rotation.set(0, yaw(), pose === 'rest' ? -sway * 1.6 : pose === 'held' ? tilt : flip ? tilt : -tilt);
+    const tick = Math.floor(told * 10);
+    if (tick !== inked || pose !== inkedPose || (turned && open)) { inked = tick; sketch(pose, a, open, told); }
+    if (mood.name !== 'sleep' || mood.t < 0.4) renderer.shadowMap.needsUpdate = true;
+    dirty = true;
+  }
+  let tease = 0, pointerX = 9;
+  // The star rocks on its stem when something lands on it.
+  function bendStar(by) {
+    const y = -HANG - 0.36, m = star.mesh;
+    m.rotation.z = by; m.position.set(Math.sin(by) * y, y - Math.cos(by) * y, 0);
+  }
+
+  // -------------------------------------------------------------- night and fairy lights
+  const glowMap = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 256;
+    const g = c.getContext('2d'), f = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+    for (let i = 0; i <= 10; i++) f.addColorStop(i / 10, `rgba(255,255,255,${(1 - i / 10) ** 2.4})`);
+    g.fillStyle = f; g.fillRect(0, 0, 256, 256);
+    return new THREE.CanvasTexture(c);
+  })();
+  const soft = { map: glowMap, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false };
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial(soft));
+  halo.scale.setScalar(3.4); halo.renderOrder = 1;
+  const pool = new THREE.Mesh(new THREE.PlaneGeometry(8, 8).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial(soft));
+  pool.position.y = 0.002; pool.renderOrder = 1;
+  scene.add(halo, pool);
+  const BULBS = 3000, bulbs = [];        // each light: { at, hue, size, core, power, tied node, offset }
+  const bulbGeometry = new THREE.BufferGeometry();
+  bulbGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(BULBS * 3), 3));
+  bulbGeometry.setAttribute('hue', new THREE.BufferAttribute(new Float32Array(BULBS * 3), 3));
+  bulbGeometry.setAttribute('look', new THREE.BufferAttribute(new Float32Array(BULBS * 3), 3));
+  const bulbUniforms = { uLit: lit, uTime: { value: 0 }, uPixels: { value: 1 }, uMode: { value: 0 } };
+  const points = new THREE.Points(bulbGeometry, new THREE.ShaderMaterial({
+    uniforms: bulbUniforms, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+    vertexShader: `uniform float uLit, uTime, uPixels; attribute vec3 hue; uniform float uMode; attribute vec3 look; varying float vOn, vCore; varying vec3 vHue;
+      void main() {
+        vec4 v = modelViewMatrix * vec4(position, 1.);
+        v.xyz *= 1. - .1 / length(v.xyz);                   // a touch forward, clear of the wool
+        gl_Position = projectionMatrix * v;
+        gl_PointSize = max(3., uPixels * look.x / -v.z); vCore = look.y; vHue = hue;
+        vOn = clamp((uLit - position.y) / .25, 0., 1.) * 1.;
+        float seed = float(gl_VertexID) * 2.4, beat = 1.;
+        if (uMode < .5) beat = .78 + .22 * sin(uTime * 1.9 + seed) + .5 * pow(max(0., sin(uTime * .9 + seed * 1.7)), 24.);
+        else if (uMode < 1.5) beat = .32 + .95 * pow(.5 + .5 * sin(look.z * 6.2831853 - uTime * 2.6), 3.);
+        else if (uMode < 2.5) beat = .72 + .32 * sin(uTime * 1.3);
+        if (look.y > .3) beat = mix(beat, 1., .6);                       // words stay readable
+        vOn *= beat * smoothstep(-.05, .5, dot(normalize(vec3(position.x, 0., position.z)), normalize(vec3(cameraPosition.x, 0., cameraPosition.z))));    // seen edge-on, a row would pile up into a glare
+      }`,
+    fragmentShader: `varying float vOn, vCore; varying vec3 vHue;
+      void main() {
+        float d = length(gl_PointCoord - .5) * 2.;
+        float core = smoothstep(vCore, vCore * .55, d), glow = pow(max(0., 1. - d), 2.6) * .42;
+        gl_FragColor = vec4(mix(vHue * glow, mix(vHue, vec3(1., .98, .93), .42 + .5 * smoothstep(vCore * .8, 0., d)), core) * vOn, core * .96 * vOn);        // bulbs cover the wool, their halo adds to it
+      }` }));
+  points.frustumCulled = false; points.visible = false; points.renderOrder = 3;
+  scene.add(points);
+  function moveLights() {
+    const at = bulbGeometry.attributes.position, { p } = ropes;
+    bulbs.forEach((b, i) => at.setXYZ(i, p[b.j] + b.off[0], p[b.j + 1] + b.off[1], p[b.j + 2] + b.off[2]));
+    at.needsUpdate = true;
+  }
+  // How far out the yarn reaches at every angle and height, so the string lies on top of it.
+  const TURNS = 60, LEVELS = 50;
+  let skin = new Float32Array(TURNS * LEVELS);
+  function feelSkin() {
+    const raw = new Float32Array(TURNS * LEVELS), { p } = ropes, at = (m, a, y) => m[Math.max(0, Math.min(LEVELS - 1, y)) * TURNS + (a + TURNS) % TURNS];
+    for (let s = 0; s < STRANDS; s++) for (let n = 0; n < ropes.live; n++) {
+      const j = (s * CAP + n) * 3, a = Math.floor((Math.atan2(p[j], p[j + 2]) / (Math.PI * 2) + 1) * TURNS) % TURNS, y = Math.floor(p[j + 1] * 10);
+      if (y >= 0 && y < LEVELS) raw[y * TURNS + a] = Math.max(raw[y * TURNS + a], Math.hypot(p[j], p[j + 2]));
+    }
+    const wide = raw.map((_, i) => { let m = 0; for (let a = -1; a <= 1; a++) for (let y = -1; y <= 1; y++) m = Math.max(m, at(raw, i % TURNS + a, Math.floor(i / TURNS) + y)); return m; });
+    skin = wide.map((_, i) => { let m = 0; for (let a = -1; a <= 1; a++) for (let y = -1; y <= 1; y++) m += at(wide, i % TURNS + a, Math.floor(i / TURNS) + y); return m / 9; });
+  }
+  function onSkin(turn, y) {
+    const f = ((turn / (Math.PI * 2)) % 1 + 1) % 1 * TURNS - 0.5, g = Math.max(0, Math.min(LEVELS - 1.01, y * 10 - 0.5)), a = Math.floor(f), b = Math.floor(g), u = f - a, v = g - b;
+    const at = (i, k) => skin[Math.min(LEVELS - 1, k) * TURNS + (i + TURNS) % TURNS];
+    const R = (at(a, b) * (1 - u) + at(a + 1, b) * u) * (1 - v) + (at(a, b + 1) * (1 - u) + at(a + 1, b + 1) * u) * v + 0.05;
+    return [Math.sin(turn) * R, y, Math.cos(turn) * R];
+  }
+  // Glass balls on short threads from the edge of each tier, lit from inside.
+  const BALLS = 40, balls = [];
+  const glass = new THREE.MeshStandardMaterial({ roughness: 0.25 });
+  glass.onBeforeCompile = m => { m.fragmentShader = m.fragmentShader.replace('#include <emissivemap_fragment>', `
+    float rimmed = 1. - abs(dot(normal, normalize(vViewPosition)));
+    totalEmissiveRadiance += diffuseColor.rgb * (1.1 - .75 * rimmed) + vec3(1., .85, .6) * .5 * pow(1. - rimmed, 9.);`); };
+  const ballMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.068, 20, 14), glass, BALLS);
+  const loops = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: '#c9a25a', toneMapped: false }));
+  loops.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(BALLS * 6), 3));
+  ballMesh.frustumCulled = loops.frustumCulled = false; ballMesh.visible = loops.visible = false;
+  scene.add(ballMesh, loops);
+  function hangBaubles(tones, add) {
+    balls.length = 0;
+    if (settings.baubles) [[0.8, 11], [1.7, 8], [2.5, 6], [3.22, 4]].forEach(([y, n], row) => {
+      for (let i = 0; i < n; i++) {
+        const at = onSkin((i + row * 0.37) / n * Math.PI * 2, y + 0.1), drop = 0.17 + 0.09 * luck(i + row * 13), q = [at[0] * 1.03, y + 0.1 - drop, at[2] * 1.03];
+        if (bulbs.some(b => b.core > 0.3 && (b.at[0] - q[0]) ** 2 + (b.at[1] - q[1]) ** 2 + (b.at[2] - q[2]) ** 2 < 0.016)) continue;      // never over a letter
+        balls.push({ top: at, at: q, tone: tones[(i + row) % tones.length], phase: luck(i * 3 + row) * 6 });
+      }
+    });
+    for (const b of balls) add(b.at, b.tone, 0.5, 0.001, 0.8, b.phase);
+    balls.forEach((b, i) => ballMesh.setColorAt(i, b.tone));
+    if (ballMesh.instanceColor) ballMesh.instanceColor.needsUpdate = true;
+    ballMesh.count = balls.length; loops.geometry.setDrawRange(0, balls.length * 2);
+  }
+  const ballAt = new THREE.Matrix4();
+  function swingBaubles(time) {
+    const line = loops.geometry.attributes.position;
+    ballMesh.visible = loops.visible = lit.value > 0 && balls.length > 0;
+    balls.forEach((b, i) => {
+      const k = clamp01((lit.value - b.at[1]) / 0.3), sway = 0.012 * Math.sin(time * 1.4 + b.phase), x = b.at[0] + sway, z = b.at[2] + sway * 0.6;
+      ballMesh.setMatrixAt(i, ballAt.makeScale(k || 0.001, k || 0.001, k || 0.001).setPosition(x, b.at[1], z));
+      line.setXYZ(i * 2, ...b.top); line.setXYZ(i * 2 + 1, k ? x : b.top[0], k ? b.at[1] + 0.06 : b.top[1], k ? z : b.top[2]);
+    });
+    ballMesh.instanceMatrix.needsUpdate = line.needsUpdate = true;
+  }
+  // Slow snow, only at night.
+  const flakes = new THREE.Points(new THREE.BufferGeometry(), new THREE.ShaderMaterial({
+    uniforms: { uTime: bulbUniforms.uTime, uPixels: bulbUniforms.uPixels, uShow: { value: 0 } }, transparent: true, depthWrite: false,
+    vertexShader: `uniform float uTime, uPixels; varying float vA;
+      void main() {
+        float y = mod(position.y - uTime * (.22 + .2 * fract(position.x * 7.3)), 7.);
+        vec4 v = modelViewMatrix * vec4(position.x + .25 * sin(uTime * .5 + position.z * 3.), y, position.z + .2 * cos(uTime * .4 + position.x * 3.), 1.);
+        gl_Position = projectionMatrix * v; gl_PointSize = max(1.5, uPixels * (.03 + .03 * fract(position.z * 5.1)) / -v.z);
+        vA = smoothstep(0., .5, y) * smoothstep(7., 6., y);
+      }`,
+    fragmentShader: `uniform float uShow; varying float vA; void main() { gl_FragColor = vec4(.93, .95, 1., smoothstep(1., .35, length(gl_PointCoord - .5) * 2.) * vA * uShow * .8); }` }));
+  flakes.geometry.setAttribute('position', new THREE.BufferAttribute(Float32Array.from({ length: 900 }, (_, i) => (i % 3 === 1 ? 7 : 11) * (hash(i + 5) - (i % 3 === 1 ? 0 : 0.5))), 3));
+  flakes.frustumCulled = false; flakes.visible = false; flakes.renderOrder = 5;
+  scene.add(flakes);
+  // Write a word, thin it to its centre strokes, and walk along those setting down dots.
+  // Works for any letters the browser can draw, accents included.
+  const inkCache = new Map();
+  function letterDots(text, high) {      // high: height of a capital, in scene units
+    const key = text + '|' + high.toFixed(2) + document.fonts.check('84px "Patrick Hand"');
+    if (inkCache.has(key)) return inkCache.get(key);
+    const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true }), font = '84px "Patrick Hand", "Comic Sans MS", "Chalkboard SE", sans-serif';
+    g.font = font;
+    const W = c.width = Math.ceil(g.measureText(text).width) + 40, H = c.height = 150;
+    g.font = font; g.fillText(text, 20, 104);
+    const rgba = g.getImageData(0, 0, W, H).data, on = new Uint8Array(W * H);
+    for (let i = 0; i < on.length; i++) on[i] = rgba[i * 4 + 3] > 110 ? 1 : 0;
+    const ring = [-W, -W + 1, 1, W + 1, W, W - 1, -1, -W - 1];
+    for (let changed = true; changed;) {                       // Zhang–Suen thinning
+      changed = false;
+      for (const odd of [0, 1]) {
+        const off = [];
+        for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+          const i = y * W + x;
+          if (!on[i]) continue;
+          let sum = 0, flips = 0;
+          for (let k = 0; k < 8; k++) { const a = on[i + ring[k]]; sum += a; if (!a && on[i + ring[(k + 1) % 8]]) flips++; }
+          const [n, , e, , s, , w] = ring.map(o => on[i + o]);
+          if (sum >= 2 && sum <= 6 && flips === 1 && (odd ? !(n && e && w) && !(n && s && w) : !(n && e && s) && !(e && s && w))) off.push(i);
+        }
+        for (const i of off) { on[i] = 0; changed = true; }
+      }
+    }
+    const pix = [];
+    on.forEach((v, i) => { if (v) pix.push(i); });
+    if (!pix.length) return null;
+    const xs = pix.map(i => i % W), x0 = Math.min(...xs), x1 = Math.max(...xs), scale = high / 58, step = 0.043 * Math.max(0.55, Math.min(1, high / 0.36)) / scale;
+    const links = i => ring.reduce((n, o) => n + on[i + o], 0), order = [...pix.filter(i => links(i) === 1), ...pix], seen = new Uint8Array(W * H), dots = [];
+    for (const first of order) {
+      let i = first, since = step;
+      while (i !== undefined && !seen[i]) {
+        seen[i] = 1; since++;
+        const x = i % W, y = Math.floor(i / W);
+        if (since >= step && dots.every(d => (d[0] - x) ** 2 + (d[1] - y) ** 2 > (step * 0.72) ** 2)) { dots.push([x, y]); since = 0; }
+        const o = [0, 2, 4, 6, 1, 3, 5, 7].map(k => i + ring[k]).find(k => on[k] && !seen[k]);
+        i = o;
+      }
+    }
+    const made = { wide: (x1 - x0) * scale, dots: dots.map(([x, y]) => [(x - x0) * scale, (75 - y) * scale]) };
+    if (inkCache.size > 120) inkCache.clear();
+    inkCache.set(key, made);
+    return made;
+  }
+  // Little pictures in lights, set between the words.
+  const PICTURES = [
+    { hue: '#ff6f86', lines: [Array.from({ length: 41 }, (_, i) => { const a = i / 40 * Math.PI * 2; return [Math.sin(a) ** 3, (13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a)) / 16]; })] },
+    { hue: '#ffd45e', lines: [Array.from({ length: 11 }, (_, i) => { const a = i * Math.PI / 5, R = i % 2 ? 0.45 : 1.08; return [Math.sin(a) * R, Math.cos(a) * R]; })] },
+    { hue: '#a8dcff', lines: [0, 1, 2].flatMap(i => { const a = i * Math.PI / 3, c = Math.cos(a), d = Math.sin(a), at = (x, y) => [x * d + y * c, x * c - y * d]; return [[at(-1, 0), at(1, 0)], [at(0.62, 0.34), at(0.62, -0.34)], [at(-0.62, 0.34), at(-0.62, -0.34)]]; }) },
+    { hue: '#ffe9b8', lines: [Array.from({ length: 31 }, (_, i) => { const a = i / 30 * Math.PI * 2, x = Math.cos(a), y = Math.sin(a); return x > 0.35 ? [0.7 - x * 0.55, y] : [x, y]; })] }
+  ];
+  function pictureDots(i, high) {
+    const { lines, hue } = PICTURES[i % PICTURES.length], R = high * 0.62, step = 0.05 * Math.max(0.6, Math.min(1, high / 0.36)), dots = [];
+    for (const l of lines) {
+      let left = 0;
+      for (let k = 1; k < l.length; k++) {
+        const a = l[k - 1], b = l[k], d = Math.hypot(b[0] - a[0], b[1] - a[1]) * R;
+        for (; left < d; left += step) { const x = (a[0] + (b[0] - a[0]) * left / d) * R + R, y = (a[1] + (b[1] - a[1]) * left / d) * R; if (dots.every(q => Math.hypot(q[0] - x, q[1] - y) > step * 0.6)) dots.push([x, y]); }
+        left -= d;
+      }
+    }
+    return { wide: R * 2, dots, hue };
+  }
+  // A word may carry hearts, typed as an emoji or as <3. They hang beside it, a little smaller.
+  const HEART = /((?:[❤♥♡💓💕💖💗💘💙💚💛💜💝🧡🩷🤍]\uFE0F?|<3)+)/u;
+  function wordDots(word, high) {
+    const parts = word.split(HEART).filter(Boolean), dots = [];
+    let x = 0;
+    for (const part of parts) {
+      const heart = HEART.test(part), m = heart ? pictureDots(0, high * 0.72) : letterDots(part, high);
+      if (!m) continue;
+      if (x) x += high * 0.32;
+      for (const [u, up] of m.dots) dots.push([x + u, up + (heart ? high * 0.46 : 0), heart ? m.hue : null]);
+      x += m.wide;
+    }
+    return dots.length ? { wide: x, dots } : null;
+  }
+  let facing = 0, spread = 0, drift = 0, steered = -99;       // where the writing is, and how far round it goes
+  const luck = n => { const v = Math.sin(n * 91.7 + 3.1) * 43758.5453; return v - Math.floor(v); };
+  function hangLights() {
+    const front = yaw();
+    feelSkin(); measure();
+    bulbs.length = 0;
+    const { p } = ropes, tones = THEMES[settings.theme].lights.map(c => new THREE.Color(c)), words = settings.words.trim().replace(new RegExp('(\\S)\\s+(?=' + HEART.source + ')', 'gu'), '$1').split(/\s+/).filter(Boolean);
+    const add = (at, tone, size, core, power, along) => { if (bulbs.length < BULBS) bulbs.push({ at, tone, size, core, power, along }); };
+    const inks = THEMES[settings.theme].words.map(c => new THREE.Color(c)), wordTone = n => inks[n % inks.length];
+    const put = (made, high, tone, where) => {
+      const fine = Math.max(0.55, Math.min(1, high / 0.36));
+      for (const [x, up, hue = made.hue] of made.dots) { const [at, along] = where(x, up); add(at, hue ? new THREE.Color(hue) : tone, 0.135 * fine, 0.5, 0.25 * fine, along); }
+    };
+    const far2 = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+    facing = front; spread = 0;
+    // The message is written once.
+    if (words.length && settings.layout === 'Ribbon') {
+      // One ribbon of writing sweeps down across the tree, and on round it if it is long.
+      let high = 0.46, made, wide;
+      for (;; high -= 0.02) {
+        made = words.map(w => wordDots(w, high)); wide = made.reduce((a, m) => a + (m ? m.wide + high * 0.75 : 0), -high * 0.75);
+        if (wide < 4 || high < 0.27) break;
+      }
+      const fall = Math.min(2.2, 0.15 + wide * 0.2), y0 = Math.min(3.35, 1.7 + fall / 2), yAt = d => y0 - fall * d / wide;
+      const turnAt = [0]; for (let d = 0; d < wide + 0.1; d += 0.02) turnAt.push(turnAt.at(-1) + 0.02 / (reachAt(yAt(d)) + 0.08));
+      const turn = d => { const f = Math.max(0, d / 0.02), i = Math.min(turnAt.length - 2, Math.floor(f)); return turnAt[i] + (turnAt[i + 1] - turnAt[i]) * (f - i); };
+      spread = turn(wide);
+      const start = front - Math.min(spread / 2, 1.15);
+      let d0 = 0;
+      made.forEach((m, n) => { if (!m) return; const at = d0; put(m, high, wordTone(n), (x, up) => [onSkin(start + turn(at + x), yAt(at + x) + up - high * 0.4 + 0.05 * Math.sin((at + x) * 4)), (at + x) * 0.5]); d0 += m.wide + high * 0.75; });
+    } else if (words.length) {
+      // Each word has its own height, side and tilt, stepping down the tree.
+      const n = words.length, few = n <= 5, step = few ? 1.95 / n : 2.2 / n;
+      const rowAt = k => few ? 2.95 - step * (k + 0.35) : 3.2 - step * k;
+      // One size for every word: the largest at which the tightest fit still goes on.
+      const high = words.reduce((h, w, k) => { const m = wordDots(w, h), most = 1.5 * (reachAt(rowAt(k)) + 0.08); return m && m.wide > most ? h * most / m.wide : h; }, few ? Math.min(0.46, step * 0.62) : 0.27);
+      words.forEach((w, k) => {
+        const y0 = rowAt(k), R = reachAt(y0) + 0.08;
+        const m = wordDots(w, high);
+        if (!m) return;
+        const room = Math.max(0.06, 0.8 - m.wide / R / 2), mid = few ? (n === 1 ? -0.1 : (k % 2 ? 1 : -1) * Math.min(room, 0.42 + (luck(k + 2) - 0.5) * 0.2)) : k * 1.15, lean = (k % 2 ? -1 : 1) * (0.1 + 0.14 * luck(k * 5)), c = Math.cos(lean), d = Math.sin(lean);
+        spread = Math.max(spread, Math.abs(mid) * 2 + m.wide / R);
+        put(m, high, wordTone(k), (u, up) => { const v = u - m.wide / 2; return [onSkin(front + mid + (v * c - up * d) / R, y0 + v * d + up * c), k * 0.21 + u]; });
+      });
+    }
+    // Little pictures wherever there is room, never crowding the words.
+    const text = bulbs.slice(), pictures = [];
+    for (const b of text) b.word = true;
+    for (let i = 0, k = 0; i < 160 && k < (text.length ? 9 : 17); i++) {
+      const y = 0.95 + 2.6 * luck(i * 1.3 + 0.7) ** 1.25, turn = luck(i * 2.1 + 5) * Math.PI * 2, R = reachAt(y) + 0.08, high = 0.24 + 0.16 * clamp01((3 - y) / 2), m = pictureDots(k, high), at = onSkin(turn, y);
+      if (pictures.some(q => far2(q, at) < 0.62) || text.some(b => far2(b.at, at) < 0.16)) continue;
+      const lean = (luck(i * 7) - 0.5) * 0.6, c = Math.cos(lean), d = Math.sin(lean);
+      pictures.push(at); k++;
+      put(m, high, null, (u, up) => { const v = u - m.wide / 2; return [onSkin(turn + (v * c - up * d) / R, y + v * d + up * c), k * 0.3]; });
+    }
+    const ink = bulbs.slice(), clear = at => !ink.some(b => far2(b.at, at) < 0.018);
+    if (settings.layout === 'Ribbon') {
+      for (const strand of [-1, 1]) {    // a fine twisted string winds round behind it all
+        let was = null, k = strand > 0 ? 1 : 0;
+        for (let t = 0, y = 3.9; y > 0.68; t += 0.0012) {
+          y -= 0.0012 * (0.34 + 0.2 * clamp01(1 - (y - 0.9) / 2.9));
+          const turn = t * Math.PI * 2, at = onSkin(front + turn, y + strand * 0.036 * Math.sin(turn * 11) + 0.035 * Math.sin(turn * 4));
+          if ((was && far2(at, was) < 0.0105) || !clear(at)) continue;
+          was = at; add(at, tones[k++ % tones.length], 0.2, 0.24, 0.26, t * 3);
+        }
+      }
+    } else for (let i = 0; i < 620; i++) {                                           // loose sparks fill the gaps
+      const y = 0.72 + luck(i + 0.3) ** 1.5 * 3.15, at = onSkin(luck(i * 1.7) * Math.PI * 2, y);
+      if (luck(i * 2.9) < reachAt(y) && clear(at)) add(at, tones[i % tones.length], 0.2, 0.22, 0.3, luck(i));
+    }
+    hangBaubles(tones, add);
+    // Tie every bulb to the nearest bit of yarn, so it moves when that is pulled.
+    const nodes = [];
+    for (let s = 0; s < STRANDS; s++) for (let n = 0; n < ropes.live; n++) nodes.push((s * CAP + n) * 3);
+    const hueAt = bulbGeometry.attributes.hue, lookAt = bulbGeometry.attributes.look, gather = new Map(nodes.map(j => [j, [0, 0, 0, 0, 0, 0]]));
+    bulbs.forEach((b, i) => {
+      let best = Infinity;
+      const [x, y, z] = b.at, { r: cr, g: cg, b: cb } = b.tone;
+      for (const j of nodes) {
+        const dy = y - p[j + 1]; if (dy > 0.6 || dy < -0.6) continue;
+        const dx = x - p[j], dz = z - p[j + 2], d = dx * dx + dy * dy + dz * dz;
+        if (d < best) { best = d; b.j = j; }
+        if (d < 0.36) {
+          const g = gather.get(j), e = b.power / (1 + d * 60) ** 1.6;
+          g[0] += e * cr; g[1] += e * cg; g[2] += e * cb; g[3] += e * dx; g[4] += e * dy; g[5] += e * dz;
+        }
+      }
+      b.off = [x - p[b.j], y - p[b.j + 1], z - p[b.j + 2]];
+      hueAt.setXYZ(i, ...new THREE.Color().copy(b.tone).convertLinearToSRGB().toArray()); lookAt.setXYZ(i, b.size, b.core, b.along);
+    });
+    hueAt.needsUpdate = lookAt.needsUpdate = true;
+    bulbGeometry.setDrawRange(0, bulbs.length);
+    moveLights();
+    for (const yarn of yarns) {
+      const d = yarn.data;
+      for (let r = LEAD; r < LEAD + (ropes.live - 1) * SUB; r++) {
+        const f = (r - LEAD) / SUB, n = Math.floor(f), t = f - n, A = gather.get((yarn.s * CAP + n) * 3), B = gather.get((yarn.s * CAP + n + 1) * 3);
+        const v = A.map((a, i) => a + (B[i] - a) * t), l = Math.hypot(v[3], v[4], v[5]) || 1, i = r * 4, N = i + ROWS * 4, M = N + ROWS * 4;
+        for (let c = 0; c < 3; c++) d[M + ROWS * 4 + c] = 0.05 + 2.6 * v[c] / (1 + 0.5 * (v[0] + v[1] + v[2]) / 3);
+        d[N + 3] = (d[N] * v[3] + d[N + 1] * v[4] + d[N + 2] * v[5]) / l; d[M + 3] = (d[M] * v[3] + d[M + 1] * v[4] + d[M + 2] * v[5]) / l;
+      }
+      yarn.map.needsUpdate = true;
+    }
+    dirty = true;
+  }
+  let retype = 0;
+  function keep() { try { localStorage.setItem('yarn-lights-2', JSON.stringify(Object.fromEntries(KEPT.map(k => [k, settings[k]])))); } catch {} }
+  function rewrite() {
+    keep();
+    clearTimeout(retype);
+    retype = setTimeout(async () => {
+      try { await document.fonts.load('84px "Patrick Hand"', settings.words || 'a'); } catch {}
+      if (!ropes.wound || !starDone()) return;                   // too early: used when night falls
+      hangLights();
+      if (!settings.night) setNight(true);
+    }, 250);
+  }
+  document.fonts.load('84px "Patrick Hand"', settings.words || 'a').catch(() => {});
+  const hue = (a, b) => [new THREE.Color(a), new THREE.Color(b)];
+  const SKY = hue('#e4dfd6', '#0f1529'), GROUND = hue('#d9d2c7', '#161d35'), KEY = hue('#fff3df', '#8fa6e0'), DOME = hue('#fff6e6', '#7f90c8'), CATS = hue('#ffffff', '#f3dfc0');
+  let dark = 0;                          // 0 day, 1 night
+  function setNight(on) {  if (settings.night !== on) pages.clear(); settings.night = on; document.documentElement.classList.toggle('night', on); frameTint(); dirty = true; }
+  // The browser's own bars follow the sky.
+  function frameTint() {
+    const sky = THEMES[settings.theme].sky[+settings.night];
+    document.querySelector('meta[name=theme-color]').content = sky; document.documentElement.style.setProperty('--paper', sky);
+  }
+  function tint() {
+    const n = ease(dark), mix = (c, [a, b]) => c.lerpColors(a, b, n);
+    mix(scene.background, SKY); mix(scene.fog.color, SKY); mix(ground.material.color, GROUND);
+    mix(key.color, KEY); mix(sky.color, DOME); mix(cat.material.color, CATS);
+    // Pale wool dims the most at night, so the lit words stand out against it.
+    yarns.forEach((y, i) => { const c = dyedWool[i], pale = 0.21 * c.r + 0.72 * c.g + 0.07 * c.b; y.color(dimmed.copy(c).multiplyScalar(1 - n * Math.min(0.72, pale * 1.15))); });
+  }
+  const dyedWool = yarns.map(y => y.material.color.clone()), dimmed = new THREE.Color();
+  function nightfall(dt) {
+    const goal = settings.night ? 1 : 0;
+    if (dark !== goal) {
+      dark = goal ? Math.min(1, dark + dt / 2.6) : Math.max(0, dark - dt / 1.2);
+      const n = ease(dark), fade = (a, b) => a + (b - a) * n;
+      tint();
+      key.intensity = fade(2.7, 0.35); fill.intensity = fade(1.1, 0.1); rim.intensity = fade(1.1, 0.3); sky.intensity = fade(1.75, 0.28);
+      dirty = true;
+    }
+    flakes.visible = settings.snow && dark > 0; flakes.material.uniforms.uShow.value = dark;
+    if (flakes.visible && !lit.value) { bulbUniforms.uTime.value += dt; dirty = true; }
+    // The lights come on from the bottom up once it is dark enough.
+    const was = lit.value;
+    lit.value = goal && dark > 0.55 && ropes.wound && bulbs.length ? Math.min(7, was + dt * 1.9) : goal ? was : Math.max(0, was - dt * 9);
+    if (lit.value || was) {
+      const top = clamp01(lit.value - 5), low = clamp01(lit.value / 2);
+      points.visible = lit.value > 0;
+      bulbUniforms.uTime.value += dt;
+      bulbUniforms.uMode.value = MOTIONS.indexOf(settings.motion);
+      swingBaubles(bulbUniforms.uTime.value);
+      halo.position.set(0, STAR_Y, 0); halo.material.opacity = top * 0.6;
+      starlight.position.set(Math.sin(yaw()) * 0.7, STAR_Y, Math.cos(yaw()) * 0.7); starlight.intensity = top * 1.6;
+      pool.material.opacity = low * 0.34;
+      dirty = true;
+    }
+  }
+
+  // -------------------------------------------------------------- camera
+  const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 70);
+  const yaw = () => Math.atan2(camera.position.x, camera.position.z);
+  const controls = new OrbitControls(camera, canvas);
+  Object.assign(controls, { enableDamping: true, enablePan: false, minDistance: 3, maxDistance: 18,
+    maxPolarAngle: Math.PI * 0.47, minPolarAngle: 0.12, autoRotateSpeed: 0.5 });
+  const home = new THREE.Vector3(2.12, 1.55, 10.35);
+  let far = 1;
+  function view() {
+    controls.target.set(0, innerWidth < 600 && innerHeight > 760 ? 2.62 : 2.52, 0);
+    camera.position.copy(home).multiplyScalar(far).add(controls.target);
+    dirty = true;
+  }
+  function resize() {
+    const next = Math.max(1, 0.52 / (innerWidth / innerHeight));
+    camera.aspect = innerWidth / innerHeight;
+    camera.updateProjectionMatrix();
+    camera.position.sub(controls.target).multiplyScalar(next / far).add(controls.target);
+    far = next;
+    scene.fog.near = 9 * far; scene.fog.far = 30 * far;
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2) * quality);
+    renderer.setSize(innerWidth, innerHeight, false);
+    bulbUniforms.uPixels.value = renderer.domElement.height / (2 * Math.tan(camera.fov * Math.PI / 360));
+    dirty = true;
+  }
+
+  // -------------------------------------------------------------- pulling a thread
+  const ray = new THREE.Raycaster(), plane = new THREE.Plane(), mouse = new THREE.Vector2();
+  const hit = new THREE.Vector3(), offset = new THREE.Vector3(), proj = new THREE.Vector3();
+  let finger = null;
+  function pick(x, y, reach) {
+    let best = -1, score = Infinity;
+    for (let s = 0; s < STRANDS; s++) for (let n = 4; n < ropes.live - 4; n++) {
+      const i = s * CAP + n;
+      proj.fromArray(ropes.p, i * 3).project(camera);
+      if (proj.z > 1) continue;
+      const d = Math.hypot((proj.x + 1) / 2 * innerWidth - x, (1 - proj.y) / 2 * innerHeight - y);
+      if (d < reach && proj.z + d * 0.0003 < score) { score = proj.z + d * 0.0003; best = i; }
+    }
+    return best;
+  }
+  function overCat(e) {
+    if (!cat.visible || !mood || (body.y < 4 && Math.cos(yaw()) * body.z + Math.sin(yaw()) * body.x < -0.3)) return false;     // behind the tree
+    ray.setFromCamera(mouse.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2), camera);
+    cat.updateMatrixWorld();
+    const uv = ray.intersectObject(cat)[0]?.uv, r = e.pointerType === 'touch' ? 34 : 10;
+    if (!uv) return false;
+    const { data } = pen.getImageData(uv.x * 512 - r, (1 - uv.y) * 512 - r, r * 2, r * 2);
+    for (let i = 3; i < data.length; i += 16) if (data[i] > 90) return true;
+    return false;
+  }
+  let caught = null;                     // { x, y, moved } while a finger is on the cat
+  function onPlane(e) {
+    ray.setFromCamera(mouse.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2), camera);
+    return ray.ray.intersectPlane(plane, hit);
+  }
+  function release(e) {
+    if (finger === null || (e?.pointerId !== undefined && e.pointerId !== finger)) return;
+    if (caught) {
+      if (caught.moved && mood?.name === 'held') {
+        const w = yaw(), k = Math.max(-4, Math.min(4, mood.vx || 0)) * 0.6;
+        speed.set(k * Math.cos(w), Math.max(-3, Math.min(4, mood.vy || 0)) * 0.6, -k * Math.sin(w)); bored = 0; drop();
+      } else if (!caught.moved && e?.type === 'pointerup') poke();
+      caught = null;
+    }
+    finger = null; ropes.grab = null; controls.enabled = true;
+    canvas.classList.remove('pulling');
+  }
+  canvas.addEventListener('pointerdown', e => {
+    if (e.button || finger !== null || !e.isPrimary) return;
+    pointerX = e.clientX / innerWidth * 2 - 1;
+    if (overCat(e)) {
+      e.stopImmediatePropagation(); controls.enabled = false;
+      caught = { x: e.clientX, y: e.clientY, moved: false };
+      finger = e.pointerId; canvas.setPointerCapture(finger); canvas.classList.add('pulling');
+      return;
+    }
+    const i = pick(e.clientX, e.clientY, e.pointerType === 'touch' ? 26 : 16);
+    if (i < 0) return;
+    const at = new THREE.Vector3().fromArray(ropes.p, i * 3);
+    plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()), at);
+    if (!onPlane(e)) return;
+    e.stopImmediatePropagation();             // keep the camera still while pulling
+    controls.enabled = false;
+    offset.copy(at).sub(hit);
+    ropes.grab = { i, to: at };
+    finger = e.pointerId;
+    canvas.setPointerCapture(finger);
+    canvas.classList.add('pulling');
+  }, { capture: true });
+  canvas.addEventListener('pointermove', e => {
+    pointerX = e.clientX / innerWidth * 2 - 1;
+    if (finger === null) {
+      if (!e.buttons && e.pointerType === 'mouse') canvas.classList.toggle('over', overCat(e) || pick(e.clientX, e.clientY, 16) >= 0);
+      return;
+    }
+    if (caught && e.pointerId === finger) {
+      if (!caught.moved && Math.hypot(e.clientX - caught.x, e.clientY - caught.y) < 9) return;
+      const w = yaw();
+      plane.setFromNormalAndCoplanarPoint(offset.set(Math.sin(w), 0, Math.cos(w)), place(new THREE.Vector3(), 0, 0, 1.5));
+      if (!onPlane(e)) return;
+      const x = Math.max(-3.5, Math.min(3.5, sideways(hit)));
+      place(hit, x, Math.max(FOOT, Math.min(6, hit.y - 0.12)), 1.5);
+      if (!caught.moved || mood.name !== 'held') { caught.moved = true; plans = []; act('held', { to: hit.clone() }); }
+      mood.to.copy(hit);
+      return;
+    }
+    if (e.pointerId !== finger || !ropes.grab || !onPlane(e)) return;
+    const to = ropes.grab.to.copy(hit).add(offset);
+    to.set(Math.max(-6, Math.min(6, to.x)), Math.max(0.08, Math.min(5.2, to.y)), Math.max(-6, Math.min(6, to.z)));
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(type, release);
+  addEventListener('blur', () => release());
+
+  // -------------------------------------------------------------- controls
+  let dirty = true, quality = 1;
+  const touch = fn => v => { fn(v); dirty = true; };
+  // Changing theme dyes everything over a moment: wool, star, sky, floor, then the lights are rehung.
+  const dyes = [];                       // { from, to, set }
+  let dyed = 1;
+  function theme(name, now) {
+    settings.theme = name;
+    const T = THEMES[name], hung = [star, cone, cord];
+    dyes.length = 0; dyed = now ? 1 : 0;
+    const dye = (from, to, set) => dyes.push({ from: from.clone(), to: new THREE.Color(to), set });
+    yarns.forEach((y, i) => dye(dyedWool[i], T.wool[i], c => dyedWool[i].copy(c)));
+    hung.forEach(y => dye(y.material.color, T.star, c => y.color(c)));
+    [0, 1].forEach(k => { dye(SKY[k], T.sky[k], c => SKY[k].copy(c)); dye(GROUND[k], T.floor[k], c => GROUND[k].copy(c)); });
+    dye(coreMaterial.color, new THREE.Color(T.wool[0]).multiplyScalar(0.2), c => coreMaterial.color.copy(c));
+    dye(starlight.color, T.glow, c => starlight.color.copy(c));
+    const beam = new THREE.Color(T.glow).convertLinearToSRGB();
+    for (const m of [halo.material, pool.material]) dye(m.color, beam, c => m.color.copy(c));
+    for (const y of hung) {              // the light inside the star's own yarn
+      for (let r = 0; r < ROWS; r++) y.data.set([beam.r * 1.9, beam.g * 2.1, beam.b * 2.4], (r + ROWS * 3) * 4);
+      y.map.needsUpdate = true;
+    }
+    $('theme').style.background = `conic-gradient(${T.wool[0]} 0 33%, ${T.wool[2]} 0 67%, ${T.star} 0)`;
+    frameTint();
+    if (now) dyeing(0);
+    if (bulbs.length) hangLights();
+  }
+  function dyeing(dt) {
+    if (!dyes.length) return;
+    dyed = Math.min(1, dyed + dt / 0.7);
+    const c = new THREE.Color();
+    for (const d of dyes) d.set(c.lerpColors(d.from, d.to, ease(dyed)));
+    if (dyed >= 1) dyes.length = 0;
+    tint(); dirty = true;
+  }
+  const nextTheme = () => { const k = Object.keys(THEMES); theme(k[(k.indexOf(settings.theme) + 1) % k.length]); keep(); };
+  function pause(v = !settings.paused) { settings.paused = v; }
+  function reset() { release(); ropes.reset(); show = 0; placeStar(); told = 0; mood = null; plans = []; bendStar(0); cat.visible = false; bulbs.length = 0; lit.value = 0; points.visible = ballMesh.visible = loops.visible = false; setNight(false); lid.constant = 0; yarns.forEach(y => y.update()); pause(false); dirty = true; }
+  $('again').onclick = reset;
+  $('theme-next').onclick = nextTheme;
+  addEventListener('keydown', e => {
+    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || /INPUT|SELECT|BUTTON/.test(document.activeElement?.tagName)) return;
+    if (e.code === 'Space') { e.preventDefault(); pause(); }
+    if (e.code === 'KeyR') reset();
+    if (e.code === 'KeyC') nextTheme();
+  });
+
+  // Tapping the glowing letters opens a line to write on; the tree changes as you type.
+  const sheet = $('write'), line = $('words');
+  let down = null;
+  addEventListener('pointerdown', e => { if (e.target === canvas) down = e.isPrimary ? { x: e.clientX, y: e.clientY, cat: overCat(e) } : null; }, { capture: true });
+  canvas.addEventListener('click', e => {
+    if (!down || down.cat || !lit.value || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 9) return;
+    const { p } = ropes, w = yaw();
+    for (const b of bulbs) if (b.word && b.at[0] * Math.sin(w) + b.at[2] * Math.cos(w) > 0) {
+      proj.set(p[b.j] + b.off[0], p[b.j + 1] + b.off[1], p[b.j + 2] + b.off[2]).project(camera);
+      if (Math.hypot((proj.x + 1) / 2 * innerWidth - e.clientX, (1 - proj.y) / 2 * innerHeight - e.clientY) < 20) {
+        sheet.hidden = false; line.value = settings.words; line.focus(); line.select();
+        return;
+      }
+    }
+  });
+  line.addEventListener('input', () => { if (line.value.trim()) { settings.words = line.value.slice(0, 48); rewrite(); } });      // never left blank: there would be nothing to tap
+  const shut = () => { sheet.hidden = true; scrollTo(0, 0); };
+  line.addEventListener('blur', shut);
+  line.addEventListener('keydown', e => { if (e.key === 'Escape') line.blur(); });
+  sheet.addEventListener('submit', e => { e.preventDefault(); line.blur(); });
+
+  // -------------------------------------------------------------- loop
+  theme(settings.theme, true);
+  view(); resize();
+  addEventListener('resize', resize);
+  controls.addEventListener('end', () => { steered = performance.now(); });
+  controls.addEventListener('change', () => { dirty = true; });
+  canvas.addEventListener('webglcontextlost', () => { $('status').hidden = false; $('status').textContent = 'The graphics context was lost. Reload to start again.'; });
+  yarns.forEach(y => y.update());
+  let then = null, slow = 0, age = 0;
+  function frame(now) {
+    requestAnimationFrame(frame);
+    const gap = then === null ? 1 / 60 : (now - then) / 1000, dt = Math.min(gap, 0.05);
+    then = now;
+    controls.autoRotate = settings.orbit && !settings.paused && finger === null;
+    controls.autoRotateSpeed = lit.value ? 0.9 : 0.5;
+    // A short message is kept in view: the tree only turns from side to side. A long one goes all the way round.
+    if (lit.value && spread && spread < 2.9) {
+      drift += dt;
+      const off = facing + (0.4 + Math.max(0, spread / 2 - 0.8)) * Math.sin(drift * 0.22) - yaw(), near = Math.atan2(Math.sin(off), Math.cos(off));
+      controls.autoRotateSpeed = now - steered < 8000 ? 0 : Math.max(-1.6, Math.min(1.6, near * -5));
+    }
+    controls.update(dt);
+    // A paused tree still answers a pull; a finished one rests and costs nothing.
+    if ((!settings.paused || ropes.grab || ropes.loose) && !ropes.still) {
+      ropes.advance(dt * settings.speed, !settings.paused);
+      yarns.forEach(y => y.update());
+      if (bulbs.length) moveLights();
+      renderer.shadowMap.needsUpdate = dirty = true;
+    }
+    if (!starDone() && !settings.paused) { dress(dt); renderer.shadowMap.needsUpdate = true; }
+    if (starDone() && (!settings.paused || mood?.name === 'held')) tale(dt);
+    dyeing(dt);
+    nightfall(dt);
+    hung.rotation.y = yaw();      // always faces you
+    if (dirty) { renderer.render(scene, camera); dirty = false; }
+    // Trade resolution for smoothness on slower machines.
+    if (++age > 60 && gap < 0.5) {
+      slow = slow * 0.96 + (gap > 1 / 38 ? 0.04 : 0);
+      if (slow > 0.7 && quality > 0.5) { quality *= 0.8; slow = 0; resize(); }
+    }
+  }
+  requestAnimationFrame(frame);
+  $('status').hidden = true;
+  window.tangle = { dyeing, wordAt() { const b = bulbs.filter(b => b.word)[20]; proj.set(...b.at).project(camera); return [(proj.x + 1) / 2 * innerWidth, (1 - proj.y) / 2 * innerHeight]; }, ropes, settings, camera, controls, yarns, renderer, scene, pick, dress, star, CAP, tale, nightfall, hangLights, sketch, pad, ON, get told() { return told; }, get mood() { return mood?.name + ':' + (mood?.at?.on || mood?.to?.on || ''); }, body, cat, poke, get bulbs() { return bulbs.length; }, plan, reset, get COUNT() { return COUNT; }, get PATHS() { return PATHS; } };
+}
+
+start().catch(error => {
+  $('status').hidden = false;
+  $('status').textContent = 'Could not start the 3D view: ' + error.message;
+  console.error(error);
+});
+</script>
+</body>
+</html>
