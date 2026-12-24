@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Yarn tree">
 <title>Yarn Christmas tree</title>
-<meta name="claude:search" content="A full-screen 3D yarn Christmas tree for phones, with no menus. Wool threads wind themselves into a messy, tangled tree with a yarn star, a crayon-drawn cat leaps up to sleep on the star, then night falls and fairy lights spell a message among baubles and snow. Tap the glowing words to change them, pull the threads, poke or carry the cat, or switch between five colour themes.">
+<meta name="claude:search" content="A full-screen 3D yarn Christmas tree for phones, with no menus. Wool threads wind themselves into a messy, tangled tree with a yarn star, a crayon-drawn cat leaps up to sleep on the star, then night falls and fairy lights spell a message among baubles and snow. Tap the glowing words to change them, pull the threads, poke or carry the cat, switch between five colour themes, or take a picture. A help button shows how.">
 <!--
   Inspired by "Tangle" (Codevember 2026 / 04) by mrdoob
   https://github.com/mrdoob/codevember-2026  (MIT License, Copyright (c) 2026 mrdoob)
@@ -27,8 +27,8 @@
 -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Patrick+Hand&display=swap">
 <style>
-:root { color-scheme: light; --paper: #e4dfd6; --ink: #4d4943; --soft: #6f675b; }
-:root.night { color-scheme: dark; --paper: #0f1529; --ink: #ece6d8; --soft: #b3b0b4; }
+:root { color-scheme: light; --paper: #e4dfd6; --ink: #4d4943; --soft: #6f675b; --sheet: #f8f4ec; }
+:root.night { color-scheme: dark; --paper: #0f1529; --ink: #ece6d8; --soft: #b3b0b4; --sheet: #1d2545; }
 * { box-sizing: border-box; }
 canvas { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; overscroll-behavior: none; height: 100%; overflow: hidden; background: var(--paper); color: var(--ink);
@@ -42,6 +42,36 @@ nav button { width: 48px; height: 48px; padding: 0; border: 0; border-radius: 50
   background: none; color: var(--ink); opacity: .55; cursor: pointer; display: grid; place-items: center; transition: color 1.5s, opacity .2s; -webkit-tap-highlight-color: transparent; }
 nav button:hover, nav button:active { opacity: 1; }
 nav button:focus-visible { opacity: 1; outline: 2px solid var(--ink); outline-offset: -4px; }
+nav.top { top: calc(10px + env(safe-area-inset-top)); bottom: auto; }
+nav.top button { opacity: .7; }
+dialog { border: 0; border-radius: 22px; padding: 22px; width: min(390px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; background: var(--sheet); color: var(--ink);
+  font: 15px/1.35 system-ui, sans-serif; box-shadow: 0 18px 50px rgb(0 0 0 / .3); }
+dialog::backdrop { background: rgb(10 14 30 / .45); }
+dialog ul { list-style: none; margin: 0 0 18px; padding: 0; display: grid; gap: 10px; }
+dialog li { display: grid; grid-template-columns: 56px 1fr; gap: 14px; align-items: center; }
+dialog li p { margin: 0; color: var(--soft); }
+dialog b { display: block; color: var(--ink); font-weight: 600; font-size: 16px; }
+dialog svg { width: 56px; height: 56px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.tip { fill: #d8463a; stroke: none; }
+.yarn { stroke: #d8463a; stroke-width: 4; }
+.done { width: 100%; height: 48px; border: 0; border-radius: 24px; background: var(--ink); color: var(--sheet); font: 600 16px system-ui, sans-serif; cursor: pointer; }
+.done.quiet { background: none; color: var(--ink); }
+.done:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+#photo { text-align: center; }
+#photo img { display: block; margin: 0 auto; max-width: 100%; max-height: 62dvh; border-radius: 12px; }
+#photo p { margin: 12px 0 0; color: var(--soft); }
+#photo div { margin-top: 12px; }
+@media (max-height: 520px) { #guide { width: min(720px, calc(100vw - 32px)); } #guide ul { grid-template-columns: 1fr 1fr; } }
+@media (prefers-reduced-motion: no-preference) {
+  .swipe { animation: swipe 2.4s ease-in-out infinite; } .out { animation: out 2.4s ease-in-out infinite; } .in { animation: in 2.4s ease-in-out infinite; }
+  .pull { animation: pull 2.4s ease-in-out infinite; } .yarn { animation: yarn 2.4s ease-in-out infinite; } .tap { animation: tap 1.6s ease-in-out infinite; }
+}
+@keyframes swipe { 0%, 100% { transform: translate(-15px, -2px); } 50% { transform: translate(15px, -2px); } }
+@keyframes out { 0%, 100% { transform: translate(-4px, 4px); } 50% { transform: translate(-12px, 12px); } }
+@keyframes in { 0%, 100% { transform: translate(4px, -4px); } 50% { transform: translate(12px, -12px); } }
+@keyframes pull { 0%, 15%, 100% { transform: none; } 60% { transform: translateY(22px); } }
+@keyframes yarn { 0%, 15%, 100% { d: path("M6 20C16 20 18 20 28 20S40 20 50 20"); } 60% { d: path("M6 20C16 20 18 42 28 42S40 20 50 20"); } }
+@keyframes tap { 0%, 60%, 100% { transform: none; opacity: 1; } 30% { transform: translateY(3px); opacity: .45; } }
 #theme { width: 20px; height: 20px; border-radius: 50%; box-shadow: 0 0 0 1.5px var(--ink); }
 #theme-next { opacity: .8; }
 #write { position: fixed; inset: 0; display: grid; justify-items: center; align-items: start; padding: 30vh 24px 0; background: rgb(10 14 30 / .62); }
@@ -63,6 +93,26 @@ nav button:focus-visible { opacity: 1; outline: 2px solid var(--ink); outline-of
 <button id="theme-next" aria-label="Change colours"><i id="theme"></i></button>
 <button id="again" aria-label="Start over"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.6-5.9"/><path d="M4 3.5v4.2h4.2"/></svg></button>
 </nav>
+<nav class="top">
+<button id="help" aria-label="How to play"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.4a2.5 2.5 0 1 1 3.6 2.3c-.8.4-1.2.9-1.2 1.8"/><path d="M12 16.6v.1"/></svg></button>
+<button id="snap" aria-label="Take a picture"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3.2l1.6-2.5h6.4L16.8 8H20a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.2" r="3.4"/></svg></button>
+</nav>
+<dialog id="guide" aria-label="How to play">
+<ul>
+<li><svg viewBox="0 0 56 56" aria-hidden="true"><path d="M10 30c6 7 30 7 36 0M10 30l1 7M10 30l7 0"/><circle class="tip swipe" cx="28" cy="33" r="5"/></svg><p><b>Turn the tree</b>Drag the background</p></li>
+<li><svg viewBox="0 0 56 56" aria-hidden="true"><path d="M14 42l28-28M14 42v-7M14 42h7M42 14v7M42 14h-7"/><circle class="tip out" cx="28" cy="28" r="5"/><circle class="tip in" cx="28" cy="28" r="5"/></svg><p><b>Zoom in and out</b>Pinch with two fingers, or scroll</p></li>
+<li><svg viewBox="0 0 56 56" aria-hidden="true"><path class="yarn" d="M6 20C16 20 18 20 28 20S40 20 50 20"/><circle class="tip pull" cx="28" cy="20" r="5"/></svg><p><b>Pull a thread</b>Hold it, and the cat may pounce</p></li>
+<li><svg viewBox="0 0 56 56" aria-hidden="true"><path d="M15 42V17l8 6h10l8-6v25c-7 5-19 5-26 0zM22 32v1M34 32v1M26 38l2 1.500 2-1.500"/><circle class="tip tap" cx="38" cy="40" r="5"/></svg><p><b>Play with the cat</b>Tap to wake it, or drag to pick it up</p></li>
+<li><svg viewBox="0 0 56 56" aria-hidden="true"><path d="M10 38l8-22 8 22M13 31h10M34 14v28M30 14h8M30 42h8"/><circle class="tip tap" cx="44" cy="30" r="5"/></svg><p><b>Write your own words</b>When it glows, tap the letters. Hearts work too</p></li>
+<li><svg viewBox="0 0 56 56" aria-hidden="true"><circle cx="17" cy="28" r="8"/><path d="M17 20v8l7 4M17 28l-7 4M35 28a7 7 0 1 0 2.300-5.200M34.500 19.500v4h4"/></svg><p><b>Change colours, start again</b>The two buttons at the bottom</p></li>
+</ul>
+<button class="done" data-close>Got it</button>
+</dialog>
+<dialog id="photo" aria-label="Your picture">
+<img id="shot" alt="Picture of the tree">
+<p id="hold">Press and hold the picture to save it</p>
+<div><button class="done" id="save">Save</button><button class="done quiet" data-close>Close</button></div>
+</dialog>
 <form id="write" hidden><input id="words" aria-label="Words in lights" maxlength="48" autocomplete="off" autocapitalize="sentences" enterkeyhint="done" spellcheck="false"></form>
 <div id="status" role="status">Winding the yarn…</div>
 
@@ -83,17 +133,29 @@ const THEMES = {
   Gingerbread: { wool: ['#8f5730', '#c58a4a', '#f4e8d3', '#6d3f22', '#dcb47c'], star: '#f3ead6', glow: '#ffb765', sky: ['#ebe0cd', '#20130d'], floor: ['#ddcfb8', '#2c1c13'], lights: ['#ffb45a', '#ffd592', '#ff8f5a'], words: ['#ffe0ac', '#ffc680'] },
   Aurora: { wool: ['#5b3f94', '#2f9a8c', '#c58fd6', '#43307a', '#cfe9dc'], star: '#f0c9ea', glow: '#c79bff', sky: ['#e3dfec', '#0d1030'], floor: ['#d4cfe0', '#171a40'], lights: ['#c79bff', '#6fe0c8', '#ff9ad5'], words: ['#ecd9ff', '#a9f0de'] }
 };
+// The end of the link says who it is for: .../#benjamin greets Benjamin, .../#anna-lee greets Anna Lee.
+// Without a name it is a card for everyone. (A no-break space keeps two words on one line of the tree.)
+const GREETING = 'Merry Christmas ♥ from\u00a0Mark';
+const guest = (() => {
+  let name = location.hash.slice(1);
+  try { name = decodeURIComponent(name); } catch {}
+  return name.replace(/[^\p{L}\p{M}\p{N}'’_ -]/gu, '').split(/[_ -]+/).filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1)).join('\u00a0').slice(0, 24);
+})();
+const WORDS_KEY = 'yarn-words:' + guest.toLowerCase();     // each link remembers its own edited words
+addEventListener('hashchange', () => location.reload());
+
 const settings = {
-  mess: 0.45, pace: 1, softness: 0.65, friction: 0.85, speed: 1, paused: false, night: false, words: 'Merry Christmas, Benjamin ♥', theme: 'Christmas', layout: 'Scattered', motion: 'Twinkle', baubles: true, snow: true,
+  mess: 0.45, pace: 1, softness: 0.65, friction: 0.85, speed: 1, paused: false, night: false, words: guest ? `Merry Christmas, ${guest} ♥` : GREETING, theme: 'Christmas', layout: 'Scattered', motion: 'Twinkle', baubles: true, snow: true,
   sheen: 0.7, relief: 1.2, shadow: 0.055, exposure: 1,
   orbit: !matchMedia('(prefers-reduced-motion: reduce)').matches
 };
 
 const LAYOUTS = ['Scattered', 'Ribbon'], MOTIONS = ['Twinkle', 'Chase', 'Breathe', 'Steady'];
-const KEPT = ['words', 'theme', 'layout', 'motion', 'baubles', 'snow'];
+const KEPT = ['theme', 'layout', 'motion', 'baubles', 'snow'];
 try {
-  const kept = JSON.parse(localStorage.getItem('yarn-lights-2') || '{}');
+  const kept = JSON.parse(localStorage.getItem('yarn-look') || '{}');
   for (const k of KEPT) if (typeof kept[k] === typeof settings[k]) settings[k] = kept[k];
+  settings.words = localStorage.getItem(WORDS_KEY) || settings.words;
 } catch {}
 if (!Object.hasOwn(THEMES, settings.theme)) settings.theme = 'Christmas';
 if (!LAYOUTS.includes(settings.layout)) settings.layout = 'Scattered';
@@ -1377,7 +1439,7 @@ async function start() {
     const front = yaw();
     feelSkin(); measure();
     bulbs.length = 0;
-    const { p } = ropes, tones = THEMES[settings.theme].lights.map(c => new THREE.Color(c)), words = settings.words.trim().replace(new RegExp('(\\S)\\s+(?=' + HEART.source + ')', 'gu'), '$1').split(/\s+/).filter(Boolean);
+    const { p } = ropes, tones = THEMES[settings.theme].lights.map(c => new THREE.Color(c)), words = settings.words.trim().replace(new RegExp('(\\S)\\s+(?=' + HEART.source + ')', 'gu'), '$1').split(/[ \t\n]+/).filter(Boolean);
     const add = (at, tone, size, core, power, along) => { if (bulbs.length < BULBS) bulbs.push({ at, tone, size, core, power, along }); };
     const inks = THEMES[settings.theme].words.map(c => new THREE.Color(c)), wordTone = n => inks[n % inks.length];
     const put = (made, high, tone, where) => {
@@ -1477,7 +1539,7 @@ async function start() {
     dirty = true;
   }
   let retype = 0;
-  function keep() { try { localStorage.setItem('yarn-lights-2', JSON.stringify(Object.fromEntries(KEPT.map(k => [k, settings[k]])))); } catch {} }
+  function keep() { try { localStorage.setItem('yarn-look', JSON.stringify(Object.fromEntries(KEPT.map(k => [k, settings[k]])))); } catch {} }
   function rewrite() {
     keep();
     clearTimeout(retype);
@@ -1694,6 +1756,33 @@ async function start() {
     if (e.code === 'KeyC') nextTheme();
   });
 
+  // How to play, and pictures.
+  for (const d of document.querySelectorAll('dialog')) d.addEventListener('click', e => { if (e.target === d || e.target.closest('[data-close]')) d.close(); });
+  $('help').onclick = () => $('guide').showModal();
+  const framed = self !== top;           // shown inside another page, where saving a file is not allowed
+  let picture = null;
+  $('save').hidden = framed; $('hold').hidden = !framed && !PHONE;
+  $('snap').onclick = () => {
+    // Draw one sharp frame, whatever the screen has been running at, and copy it before it is gone.
+    const usual = quality;
+    quality = Math.max(1, 2.5 / Math.min(devicePixelRatio, 2)); resize();
+    renderer.render(scene, camera);
+    canvas.toBlob(blob => {
+      if (!blob) return;
+      picture = new File([blob], 'christmas-tree.png', { type: 'image/png' });
+      URL.revokeObjectURL($('shot').src); $('shot').src = URL.createObjectURL(blob);
+      $('photo').showModal();
+    }, 'image/png');
+    quality = usual; resize(); renderer.render(scene, camera);
+  };
+  $('save').onclick = async () => {
+    if (PHONE && navigator.canShare?.({ files: [picture] })) {       // on a phone the share sheet can save to Photos
+      try { await navigator.share({ files: [picture] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    }
+    const a = document.createElement('a');
+    a.href = $('shot').src; a.download = picture.name; a.click();
+  };
+
   // Tapping the glowing letters opens a line to write on; the tree changes as you type.
   const sheet = $('write'), line = $('words');
   let down = null;
@@ -1709,7 +1798,7 @@ async function start() {
       }
     }
   });
-  line.addEventListener('input', () => { if (line.value.trim()) { settings.words = line.value.slice(0, 48); rewrite(); } });      // never left blank: there would be nothing to tap
+  line.addEventListener('input', () => { if (line.value.trim()) { settings.words = line.value.slice(0, 48); try { localStorage.setItem(WORDS_KEY, settings.words); } catch {} rewrite(); } });      // never left blank: there would be nothing to tap
   const shut = () => { sheet.hidden = true; scrollTo(0, 0); };
   line.addEventListener('blur', shut);
   line.addEventListener('keydown', e => { if (e.key === 'Escape') line.blur(); });
