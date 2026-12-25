@@ -143,6 +143,7 @@ const guest = (() => {
 })();
 const WORDS_KEY = 'yarn-words:' + guest.toLowerCase();     // each link remembers its own edited words
 const BLUSH = guest.toLowerCase() === 'benjamin';           // its show always opens in the classic colours
+const MORE = BLUSH ? ['Glad our threads crossed', 'No sheep were harmed'] : [];      // said one after another, once the first words have been read
 addEventListener('hashchange', () => location.reload());
 
 const settings = {
@@ -1279,16 +1280,19 @@ async function start() {
   bulbGeometry.setAttribute('hue', new THREE.BufferAttribute(new Float32Array(BULBS * 3), 3));
   bulbGeometry.setAttribute('look', new THREE.BufferAttribute(new Float32Array(BULBS * 3), 3));
   bulbGeometry.setAttribute('when', new THREE.BufferAttribute(new Float32Array(BULBS), 1));
-  const bulbUniforms = { uLit: lit, uTime: { value: 0 }, uPixels: { value: 1 }, uMode: { value: 0 } };
+  bulbGeometry.setAttribute('swap', new THREE.BufferAttribute(new Float32Array(BULBS), 1));       // 0 stays, above 0 arrives at that moment of the change, below 0 leaves
+  const turning = { value: 1 };
+  const bulbUniforms = { uTurning: turning, uLit: lit, uTime: { value: 0 }, uPixels: { value: 1 }, uMode: { value: 0 } };
   const points = new THREE.Points(bulbGeometry, new THREE.ShaderMaterial({
     uniforms: bulbUniforms, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-    vertexShader: `uniform float uLit, uTime, uPixels; attribute vec3 hue; attribute float when; uniform float uMode; attribute vec3 look; varying float vOn, vCore; varying vec3 vHue;
+    vertexShader: `uniform float uLit, uTime, uPixels; attribute vec3 hue; attribute float when, swap; uniform float uTurning; uniform float uMode; attribute vec3 look; varying float vOn, vCore; varying vec3 vHue;
       void main() {
         vec4 v = modelViewMatrix * vec4(position, 1.);
         v.xyz *= 1. - .1 / length(v.xyz);                   // a touch forward, clear of the wool
         gl_Position = projectionMatrix * v;
         gl_PointSize = max(3., uPixels * look.x / -v.z); vCore = look.y; vHue = hue;
         vOn = smoothstep(0., .6, uLit - when);
+        if (swap > 0.) vOn *= smoothstep(0., .05, uTurning - swap); else if (swap < 0.) vOn *= 1. - smoothstep(0., .05, uTurning + swap);
         float seed = float(gl_VertexID) * 2.4, beat = 1.;
         if (uMode < .5) beat = .78 + .22 * sin(uTime * 1.9 + seed) + .5 * pow(max(0., sin(uTime * .9 + seed * 1.7)), 24.);
         else if (uMode < 1.5) beat = .32 + .95 * pow(.5 + .5 * sin(look.z * 6.2831853 - uTime * 2.6), 3.);
@@ -1344,10 +1348,13 @@ async function start() {
       for (let i = 0; i < n; i++) {
         const at = onSkin((i + row * 0.37) / n * Math.PI * 2, y + 0.1), drop = 0.17 + 0.09 * luck(i + row * 13), q = [at[0] * 1.03, y + 0.1 - drop, at[2] * 1.03];
         if (bulbs.some(b => b.core > 0.3 && (b.at[0] - q[0]) ** 2 + (b.at[1] - q[1]) ** 2 + (b.at[2] - q[2]) ** 2 < 0.016)) continue;      // never over a letter
-        balls.push({ top: at, at: q, tone: tones[(i + row) % tones.length], phase: luck(i * 3 + row) * 6 });
+        balls.push({ top: at, at: q, tone: tones[(i + row) % tones.length], phase: luck(i * 3 + row) * 6, id: `ball ${row} ${i}` });
       }
     });
-    for (const b of balls) { add(b.at, b.tone, 0.5, 0.001, 0.8, b.phase); b.when = bulbs[bulbs.length - 1].when; }
+    for (const b of balls) { add(b.at, b.tone, 0.5, 0.001, 0.8, b.phase); b.when = bulbs[bulbs.length - 1].when; bulbs[bulbs.length - 1].id = b.id; }
+    paintBalls();
+  }
+  function paintBalls() {
     balls.forEach((b, i) => ballMesh.setColorAt(i, b.tone));
     if (ballMesh.instanceColor) ballMesh.instanceColor.needsUpdate = true;
     ballMesh.count = balls.length; loops.geometry.setDrawRange(0, balls.length * 2);
@@ -1357,7 +1364,7 @@ async function start() {
     const line = loops.geometry.attributes.position;
     ballMesh.visible = loops.visible = lit.value > 0 && balls.length > 0;
     balls.forEach((b, i) => {
-      const k = clamp01((lit.value - b.when) / 0.6), sway = 0.012 * Math.sin(time * 1.4 + b.phase), x = b.at[0] + sway, z = b.at[2] + sway * 0.6;
+      const k = clamp01((lit.value - b.when) / 0.6) * (!b.swap ? 1 : clamp01(b.swap > 0 ? (turning.value - b.swap) / 0.05 : 1 - (turning.value + b.swap) / 0.05)), sway = 0.012 * Math.sin(time * 1.4 + b.phase), x = b.at[0] + sway, z = b.at[2] + sway * 0.6;
       ballMesh.setMatrixAt(i, ballAt.makeScale(k || 0.001, k || 0.001, k || 0.001).setPosition(x, b.at[1], z));
       line.setXYZ(i * 2, ...b.top); line.setXYZ(i * 2 + 1, k ? x : b.top[0], k ? b.at[1] + 0.06 : b.top[1], k ? z : b.top[2]);
     });
@@ -1458,10 +1465,14 @@ async function start() {
     }
     return dots.length ? { wide: x, dots } : null;
   }
+  let verse = 0;                           // which message is up, on a card that has several
   let facing = 0, spread = 0, drift = 0, steered = -99;       // where the writing is, and how far round it goes
   const luck = n => { const v = Math.sin(n * 91.7 + 3.1) * 43758.5453; return v - Math.floor(v); };
-  function hangLights() {
-    const front = yaw();
+  // With `next`, the lights both layouts share stay lit and only the rest change places.
+  function hangLights(next = false) {
+    const front = yaw(), old = next ? bulbs.filter(b => !b.out) : [], oldBalls = next ? balls.filter(b => !b.out) : [];
+    const glows = [...yarns.map(y => [y.data, ROWS * 12, y.map])], from = next ? glows.map(([a, at]) => a.slice(at)) : [];
+    if (!next) turning.value = 1;
     feelSkin(); measure();
     bulbs.length = 0;
     const { p } = ropes, tones = THEMES[settings.theme].lights.map(c => new THREE.Color(c)), words = settings.words.trim().replace(new RegExp('(\\S)\\s+(?=' + HEART.source + ')', 'gu'), '$1').split(/[ \t\n]+/).filter(Boolean);
@@ -1508,11 +1519,13 @@ async function start() {
     const text = bulbs.slice(), pictures = [];
     for (const b of text) b.word = true;
     for (let i = 0, k = 0; i < 160 && k < (text.length ? 9 : 17); i++) {
-      const y = 0.95 + 2.6 * luck(i * 1.3 + 0.7) ** 1.25, turn = luck(i * 2.1 + 5) * Math.PI * 2, R = reachAt(y) + 0.08, high = 0.24 + 0.16 * clamp01((3 - y) / 2), m = pictureDots(k, high), at = onSkin(turn, y);
+      const y = 0.95 + 2.6 * luck(i * 1.3 + 0.7) ** 1.25, turn = luck(i * 2.1 + 5) * Math.PI * 2, R = reachAt(y) + 0.08, high = 0.24 + 0.16 * clamp01((3 - y) / 2), m = pictureDots(verse && k % PICTURES.length === 0 ? 1 : k, high), at = onSkin(turn, y);
       if (pictures.some(q => far2(q, at) < 0.62) || text.some(b => far2(b.at, at) < 0.16)) continue;
       const lean = (luck(i * 7) - 0.5) * 0.6, c = Math.cos(lean), d = Math.sin(lean);
       pictures.push(at); k++;
+      const first = bulbs.length;
       put(m, high, null, (u, up) => { const v = u - m.wide / 2; return [onSkin(turn + (v * c - up * d) / R, y + v * d + up * c), k * 0.3]; });
+      for (let q = first; q < bulbs.length; q++) bulbs[q].id = `picture ${i} ${verse && k % PICTURES.length === 1 ? 2 : k} ${q - first}`;
     }
     const ink = bulbs.slice(), clear = at => !ink.some(b => far2(b.at, at) < 0.018);
     if (settings.layout === 'Ribbon') {
@@ -1527,11 +1540,37 @@ async function start() {
       }
     } else for (let i = 0; i < 620; i++) {                                           // loose sparks fill the gaps
       const y = 0.72 + luck(i + 0.3) ** 1.5 * 3.15, at = onSkin(luck(i * 1.7) * Math.PI * 2, y);
-      if (luck(i * 2.9) < reachAt(y) && clear(at)) add(at, tones[i % tones.length], 0.2, 0.22, 0.3, luck(i));
+      if (luck(i * 2.9) < reachAt(y) && clear(at) && bulbs.length < BULBS) add(at, tones[i % tones.length], 0.2, 0.22, 0.3, luck(i)), bulbs[bulbs.length - 1].id = 'spark ' + i;
     }
     hangBaubles(tones, add);
     dipped = [tones, inks];
+    if (!next) return shine();
+    const seen = new Map(old.filter(b => b.id).map(b => [b.id, b])), had = new Map(oldBalls.map(b => [b.id, b])), moment = i => luck(i * 2.3 + 11);
+    const now = b => [p[b.j] + b.off[0], p[b.j + 1] + b.off[1], p[b.j + 2] + b.off[2]], stay = new Set();
+    bulbs.forEach((b, i) => {
+      const o = b.id && seen.get(b.id);
+      if (o) { b.at = now(o); b.was = o.tone; stay.add(o); } else b.swap = 0.46 + 0.48 * moment(i);
+    });
+    old.forEach((o, i) => { if (!stay.has(o) && bulbs.length < BULBS) bulbs.push({ ...o, at: now(o), out: true, swap: -(0.05 + 0.36 * moment(i)) }); });
+    const swaps = new Map(bulbs.filter(b => b.id && b.swap).map(b => [b.id, b.swap])), keep = new Set(balls.map(b => b.id));
+    for (const b of balls) { const o = had.get(b.id); if (o) { b.at = o.at; b.top = o.top; b.was = o.tone; } else b.swap = swaps.get(b.id); }
+    for (const o of oldBalls) if (!keep.has(o.id) && balls.length < BALLS) balls.push({ ...o, out: true, swap: swaps.get(o.id) });
+    paintBalls();
     shine();
+    // Colours travel from what is on the tree now to what the new layout gives.
+    const c = new THREE.Color(), hues = bulbGeometry.attributes.hue, tints = ballMesh.instanceColor;
+    lamps.push(...glows.map(([a, at, owner], i) => ({ a, at, owner, from: from[i], to: a.slice(at) })));
+    const start = hues.array.slice(); bulbs.forEach((b, i) => { if (b.was) c.copy(b.was).convertLinearToSRGB().toArray(start, i * 3); });
+    lamps.push({ a: hues.array, at: 0, owner: hues, from: start, to: hues.array.slice() });
+    if (tints) { const first = tints.array.slice(); balls.forEach((b, i) => { if (b.was) b.was.toArray(first, i * 3); }); lamps.push({ a: tints.array, at: 0, owner: tints, from: first, to: tints.array.slice() }); }
+    turning.value = 0;
+  }
+  // The change is over: what left is gone, what came is here to stay. Those leaving are always last in line.
+  function settle() {
+    turning.value = 1;
+    for (const l of [bulbs, balls]) { while (l.at(-1)?.out) l.pop(); for (const b of l) b.swap = 0; }
+    const at = bulbGeometry.attributes.swap; at.array.fill(0); at.needsUpdate = true;
+    bulbGeometry.setDrawRange(0, bulbs.length); ballMesh.count = balls.length; loops.geometry.setDrawRange(0, balls.length * 2);
   }
   let dipped = [[], []];                 // the colours now on the bulbs
   const lamps = [];                      // colour arrays on their way from one set to another
@@ -1554,7 +1593,7 @@ async function start() {
     // Tie every bulb to the nearest bit of yarn, so it moves when that is pulled.
     const nodes = [];
     for (let s = 0; s < STRANDS; s++) for (let n = 0; n < ropes.live; n++) nodes.push((s * CAP + n) * 3);
-    const hueAt = bulbGeometry.attributes.hue, lookAt = bulbGeometry.attributes.look, whenAt = bulbGeometry.attributes.when, gather = new Map(nodes.map(j => [j, [0, 0, 0, 0, 0, 0, 0, 0]]));
+    const hueAt = bulbGeometry.attributes.hue, lookAt = bulbGeometry.attributes.look, whenAt = bulbGeometry.attributes.when, swapAt = bulbGeometry.attributes.swap, gather = new Map(nodes.map(j => [j, [0, 0, 0, 0, 0, 0, 0, 0]]));
     bulbs.forEach((b, i) => {
       let best = Infinity;
       const [x, y, z] = b.at, { r: cr, g: cg, b: cb } = b.tone;
@@ -1562,15 +1601,15 @@ async function start() {
         const dy = y - p[j + 1]; if (dy > 0.6 || dy < -0.6) continue;
         const dx = x - p[j], dz = z - p[j + 2], d = dx * dx + dy * dy + dz * dz;
         if (d < best) { best = d; b.j = j; }
-        if (d < 0.36) {
+        if (d < 0.36 && !b.out) {
           const g = gather.get(j), e = b.power / (1 + d * 60) ** 1.6;
           g[0] += e * cr; g[1] += e * cg; g[2] += e * cb; g[3] += e * dx; g[4] += e * dy; g[5] += e * dz; g[6] += e * e * b.when; g[7] += e * e;
         }
       }
       b.off = [x - p[b.j], y - p[b.j + 1], z - p[b.j + 2]];
-      hueAt.setXYZ(i, ...new THREE.Color().copy(b.tone).convertLinearToSRGB().toArray()); lookAt.setXYZ(i, b.size, b.core, b.along); whenAt.setX(i, b.when);
+      hueAt.setXYZ(i, ...new THREE.Color().copy(b.tone).convertLinearToSRGB().toArray()); lookAt.setXYZ(i, b.size, b.core, b.along); whenAt.setX(i, b.when); swapAt.setX(i, b.swap || 0);
     });
-    hueAt.needsUpdate = lookAt.needsUpdate = whenAt.needsUpdate = true;
+    hueAt.needsUpdate = lookAt.needsUpdate = whenAt.needsUpdate = swapAt.needsUpdate = true;
     bulbGeometry.setDrawRange(0, bulbs.length);
     moveLights();
     for (const yarn of yarns) {
@@ -1764,7 +1803,7 @@ async function start() {
   const dyes = [];                       // { from, to, set }
   let dyed = 1;
   let span = 0.7, ticks = 0;
-  function theme(name, now, slow) {
+  function theme(name, now, slow, next) {
     settings.theme = name; span = slow || 0.7;
     const T = THEMES[name], hung = [star, cone, cord];
     dyes.length = 0; dyed = now ? 1 : 0;
@@ -1784,7 +1823,7 @@ async function start() {
     $('theme').style.background = `conic-gradient(${T.wool[0]} 0 33%, ${T.wool[2]} 0 67%, ${T.star} 0)`;
     if (!slow) frameTint();
     lamps.length = 0;
-    if (bulbs.length) redip();
+    if (bulbs.length) next ? hangLights(true) : redip();
     dyeing(0);
   }
   const starGlow = new THREE.Color();
@@ -1802,14 +1841,22 @@ async function start() {
     tint(); dirty = true;
   }
   // On this one card the finished tree slowly blushes, from the classic colours to reds and pinks.
-  let hold = 0, chosen = false;
+  // The words change with it, and once more after that. Words someone has typed themselves are left alone.
+  const plain = t => t.toLowerCase().replace(/[^a-z]/g, ''), asSent = () => plain(opening) === plain(`Merry Christmas, ${guest}`);
+  let hold = 0, chosen = false, opening = settings.words, pace = 9;
   function blush(dt) {
-    if (!BLUSH || chosen || hold > 2 || lit.value < 7) return;
-    if ((hold += dt) > 2) theme('Candy', false, 9);
+    if (turning.value < 1 && (turning.value += dt / pace) >= 1) settle();
+    if (!BLUSH || lit.value < 7 || turning.value < 1 || !sheet.hidden || document.querySelector('dialog[open]')) return;
+    const more = asSent() ? MORE : [];
+    if (verse >= Math.max(1, more.length) || (hold += dt) < (verse ? 5 : 3)) return;
+    hold = 0; pace = verse ? 6 : 9;
+    const words = more[verse++];
+    if (words) settings.words = words;
+    if (words || !chosen) theme(chosen || verse > 1 ? settings.theme : 'Candy', false, pace, !!words);
   }
   const nextTheme = () => { chosen = true; const k = Object.keys(THEMES); theme(k[(k.indexOf(settings.theme) + 1) % k.length]); keep(); };
   function pause(v = !settings.paused) { settings.paused = v; }
-  function reset() { release(); ropes.reset(); show = 0; placeStar(); told = 0; mood = null; plans = []; bendStar(0); cat.visible = contact.visible = false; bulbs.length = lamps.length = 0; lit.value = 0; points.visible = ballMesh.visible = loops.visible = false; setNight(false); lid.constant = 0; yarns.forEach(y => y.update()); pause(false); if (BLUSH) { hold = 0; chosen = false; theme('Christmas', true); } dirty = true; }
+  function reset() { release(); ropes.reset(); show = 0; placeStar(); told = 0; mood = null; plans = []; bendStar(0); cat.visible = contact.visible = false; bulbs.length = lamps.length = 0; lit.value = 0; points.visible = ballMesh.visible = loops.visible = false; setNight(false); lid.constant = 0; yarns.forEach(y => y.update()); pause(false); turning.value = 1; verse = 0; settings.words = opening; if (BLUSH) { hold = 0; chosen = false; theme('Christmas', true); } dirty = true; }
   $('again').onclick = reset;
   $('theme-next').onclick = nextTheme;
   addEventListener('keydown', e => {
@@ -1861,7 +1908,7 @@ async function start() {
       }
     }
   });
-  line.addEventListener('input', () => { if (line.value.trim()) { settings.words = line.value.slice(0, 48); try { localStorage.setItem(WORDS_KEY, settings.words); } catch {} rewrite(); } });      // never left blank: there would be nothing to tap
+  line.addEventListener('input', () => { if (line.value.trim()) { settings.words = opening = line.value.slice(0, 48); if (asSent()) verse = hold = 0; try { localStorage.setItem(WORDS_KEY, settings.words); } catch {} rewrite(); } });      // never left blank: there would be nothing to tap
   const shut = () => { sheet.hidden = true; scrollTo(0, 0); };
   line.addEventListener('blur', shut);
   line.addEventListener('keydown', e => { if (e.key === 'Escape') line.blur(); });
@@ -1911,7 +1958,7 @@ async function start() {
   }
   requestAnimationFrame(frame);
   $('status').hidden = true;
-  window.tangle = { dyeing, blush, lit, NIGHT, wordAt() { const b = bulbs.filter(b => b.word)[20]; proj.set(...b.at).project(camera); return [(proj.x + 1) / 2 * innerWidth, (1 - proj.y) / 2 * innerHeight]; }, ropes, settings, camera, controls, yarns, renderer, scene, pick, dress, star, CAP, tale, nightfall, hangLights, sketch, pad, ON, get told() { return told; }, get mood() { return mood?.name + ':' + (mood?.at?.on || mood?.to?.on || ''); }, body, cat, poke, get bulbs() { return bulbs.length; }, plan, reset, get COUNT() { return COUNT; }, get PATHS() { return PATHS; } };
+  window.tangle = { get verse() { return verse; }, turning, balls, dyeing, blush, lit, NIGHT, wordAt() { const b = bulbs.filter(b => b.word)[20]; proj.set(...b.at).project(camera); return [(proj.x + 1) / 2 * innerWidth, (1 - proj.y) / 2 * innerHeight]; }, ropes, settings, camera, controls, yarns, renderer, scene, pick, dress, star, CAP, tale, nightfall, hangLights, sketch, pad, ON, get told() { return told; }, get mood() { return mood?.name + ':' + (mood?.at?.on || mood?.to?.on || ''); }, body, cat, poke, get bulbs() { return bulbs.length; }, plan, reset, get COUNT() { return COUNT; }, get PATHS() { return PATHS; } };
 }
 
 start().catch(error => {
