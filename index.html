@@ -39,7 +39,7 @@ canvas.pulling, canvas:active { cursor: grabbing; }
 canvas:focus-visible { outline: 2px solid var(--soft); outline-offset: -4px; }
 nav { position: fixed; display: flex; right: calc(10px + env(safe-area-inset-right)); bottom: calc(10px + env(safe-area-inset-bottom)); }
 nav button { width: 48px; height: 48px; padding: 0; border: 0; border-radius: 50%;
-  background: none; color: var(--ink); opacity: .55; cursor: pointer; display: grid; place-items: center; transition: color 1.5s, opacity .2s; -webkit-tap-highlight-color: transparent; }
+  background: none; color: var(--ink); opacity: .55; cursor: pointer; display: grid; place-items: center; transition: color .12s, opacity .2s; -webkit-tap-highlight-color: transparent; }
 nav button:hover, nav button:active { opacity: 1; }
 nav button:focus-visible { opacity: 1; outline: 2px solid var(--ink); outline-offset: -4px; }
 nav.top { top: calc(10px + env(safe-area-inset-top)); bottom: auto; }
@@ -142,6 +142,7 @@ const guest = (() => {
   return name.replace(/[^\p{L}\p{M}\p{N}'’_ -]/gu, '').split(/[_ -]+/).filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1)).join('\u00a0').slice(0, 24);
 })();
 const WORDS_KEY = 'yarn-words:' + guest.toLowerCase();     // each link remembers its own edited words
+const BLUSH = guest.toLowerCase() === 'benjamin';           // its show always opens in the classic colours
 addEventListener('hashchange', () => location.reload());
 
 const settings = {
@@ -157,7 +158,7 @@ try {
   for (const k of KEPT) if (typeof kept[k] === typeof settings[k]) settings[k] = kept[k];
   settings.words = localStorage.getItem(WORDS_KEY) || settings.words;
 } catch {}
-if (!Object.hasOwn(THEMES, settings.theme)) settings.theme = 'Christmas';
+if (BLUSH || !Object.hasOwn(THEMES, settings.theme)) settings.theme = 'Christmas';
 if (!LAYOUTS.includes(settings.layout)) settings.layout = 'Scattered';
 if (!MOTIONS.includes(settings.motion)) settings.motion = 'Twinkle';
 
@@ -617,15 +618,15 @@ async function start() {
     return t;
   })();
 
-  const lit = { value: 0 };              // height the fairy lights have reached
+  const lit = { value: 0 };              // runs 0 to 7 as the lights come on; each has its own moment
   const YARN = `
     uniform sampler2D uFrames; uniform float uStart; uniform float uEnd; uniform float uSeed; uniform float uThick;
-    varying vec2 vWool; varying float vCrease; varying vec3 vGlow; varying vec3 vGlowFrom;
+    varying vec2 vWool; varying float vCrease; varying vec3 vGlow; varying vec3 vGlowFrom; varying float vWhen;
     void yarn(out vec3 P, out vec3 N) {
       int row = int(clamp(position.x, uStart, uEnd) + .5);
       vec4 c = texelFetch(uFrames, ivec2(row, 0), 0);
       vec3 n = texelFetch(uFrames, ivec2(row, 1), 0).xyz, b = texelFetch(uFrames, ivec2(row, 2), 0).xyz;
-      vGlow = texelFetch(uFrames, ivec2(row, 3), 0).rgb;
+      vGlow = texelFetch(uFrames, ivec2(row, 3), 0).rgb; vWhen = texelFetch(uFrames, ivec2(row, 3), 0).a;
       vGlowFrom = n * texelFetch(uFrames, ivec2(row, 1), 0).w + b * texelFetch(uFrames, ivec2(row, 2), 0).w;
       vec3 t = cross(n, b);
       float arc = c.w, tip = step(position.x, uStart - .5), cap = max(tip, step(uEnd + .5, position.x));
@@ -660,12 +661,12 @@ async function start() {
           .replace('#include <begin_vertex>', 'vec3 transformed = yarnP; vGlowFrom = normalMatrix * vGlowFrom; vHigh = (modelMatrix * vec4(yarnP, 1.)).y; vUnder = yarnN.y;')
           .replace('void main() {', 'varying float vHigh; varying float vUnder;\nvoid main() {');
         m.fragmentShader = m.fragmentShader
-          .replace('void main() {', 'uniform float uLit; varying vec3 vGlow; varying vec3 vGlowFrom; varying vec2 vWool; varying float vCrease; varying float vHigh; varying float vUnder;\nvoid main() {')
+          .replace('void main() {', 'uniform float uLit; varying float vWhen; varying vec3 vGlow; varying vec3 vGlowFrom; varying vec2 vWool; varying float vCrease; varying float vHigh; varying float vUnder;\nvoid main() {')
           .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
             // Bulbs light the wool from their own side: each ply, groove and fibre keeps its shade.
             float facing = dot(normal, normalize(vGlowFrom + vec3(0., .02, .05)));
             float lamp = pow(clamp(facing * .62 + .38, 0., 1.), 1.7) * mix(.25, 1.25, fibre) * mix(.12, 1.15, smoothstep(-.2, .85, vCrease));
-            totalEmissiveRadiance += diffuseColor.rgb * vGlow * lamp * clamp((uLit - vHigh) / .5, 0., 1.);`)
+            totalEmissiveRadiance += diffuseColor.rgb * vGlow * lamp * smoothstep(0., 1., uLit - vWhen);`)
           .replace('#include <color_fragment>', `#include <color_fragment>
             float fibre = texture2D(bumpMap, vBumpMapUv).r;
             diffuseColor.rgb *= mix(.72, 1.18, fibre);
@@ -847,15 +848,31 @@ async function start() {
   paper.colorSpace = THREE.SRGBColorSpace;
   const catMaterial = new THREE.MeshBasicMaterial({ map: paper, transparent: true, side: THREE.DoubleSide, depthWrite: false, toneMapped: false, fog: false });
   // True depth at the paws, so threads cross in front of them; the body leans out clear of the wool.
-  const leanOut = { value: 0.9 };
+  const leanOut = { value: 0.9 }, onFloor = { value: 0 };      // on the floor the paws lean out too, or the floor would slice them
   catMaterial.onBeforeCompile = m => {
-    m.uniforms.uLean = leanOut;
-    m.vertexShader = m.vertexShader.replace('#include <common>', '#include <common>\nuniform float uLean;').replace('#include <project_vertex>', `#include <project_vertex>
-      vec4 closer = projectionMatrix * vec4(mvPosition.xyz * (1. - uLean * smoothstep(.13, .3, uv.y) / length(mvPosition.xyz)), 1.);
+    m.uniforms.uLean = leanOut; m.uniforms.uFloor = onFloor;
+    m.vertexShader = m.vertexShader.replace('#include <common>', '#include <common>\nuniform float uLean, uFloor;').replace('#include <project_vertex>', `#include <project_vertex>
+      vec4 closer = projectionMatrix * vec4(mvPosition.xyz * (1. - uLean * max(uFloor, smoothstep(.13, .3, uv.y)) / length(mvPosition.xyz)), 1.);
       gl_Position.z = closer.z / closer.w * gl_Position.w;`);
+    // Loose strokes below the paws are rubbed out where it stands on the floor.
+    m.fragmentShader = m.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uFloor;')
+      .replace('#include <map_fragment>', '#include <map_fragment>\nif (uFloor > .01) diffuseColor.a *= smoothstep(.100, .114, vMapUv.y + .004 * sin(vMapUv.x * 170.));');
   };
   const cat = new THREE.Mesh(new THREE.PlaneGeometry(CAT, CAT, 1, 24), catMaterial);
-  cat.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: paper, alphaTest: 0.5, side: THREE.DoubleSide });
+  cat.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: paper, side: THREE.DoubleSide });
+  const shadowTurn = { value: 0 }, LAMP = Math.atan2(key.position.x, key.position.z);
+  // three.js copies alphaTest from the visible material, so the outline is cut here: only the drawing casts a shadow, not its sheet.
+  cat.customDepthMaterial.onBeforeCompile = m => { m.fragmentShader = m.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\nif (diffuseColor.a < .4) discard;');
+    // The flat drawing turns part of the way to the lamp, so its shadow is never a sliver.
+    m.uniforms.uTurn = shadowTurn; m.vertexShader = m.vertexShader.replace('#include <common>', '#include <common>\nuniform float uTurn;').replace('#include <begin_vertex>', 'vec3 transformed = vec3(position.x * cos(uTurn), position.y, -position.x * sin(uTurn));'); };
+  // A soft patch under the paws, as a round body would leave.
+  const blot = document.createElement('canvas'); blot.width = blot.height = 128;
+  { const c = blot.getContext('2d'), g = c.createRadialGradient(64, 64, 0, 64, 64, 64);
+    for (let i = 0; i <= 8; i++) g.addColorStop(i / 8, `rgba(74,56,40,${(0.42 * (1 - THREE.MathUtils.smoothstep(i / 8, 0, 1))).toFixed(3)})`);
+    c.fillStyle = g; c.fillRect(0, 0, 128, 128); }
+  const contact = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(blot), transparent: true, depthWrite: false, toneMapped: false, fog: false }));
+  contact.material.map.colorSpace = THREE.SRGBColorSpace; contact.visible = false; contact.renderOrder = 1;
+  scene.add(contact);
   cat.castShadow = true;
   cat.rotation.order = 'YXZ'; cat.renderOrder = 4; cat.visible = false;
   scene.add(cat);
@@ -979,7 +996,6 @@ async function start() {
     },
     walk(a) {                            // side view, heading left
       const p = Math.sin(a), c = Math.cos(a), up = Math.abs(c) * 3;
-      floorLine(-66, 84, 84);
       limb(11, [[-18, 28], [-20 + p * 12, 54], [-23 + p * 24, 78 - Math.max(0, c) * 9]], SOOT, true); limb(11, [[42, 28], [46 - p * 12, 54], [41 - p * 24, 78 - Math.max(0, -c) * 9]], SOOT, true);
       limb(12, [[56, 12 - up], [82, 2 - up], [84 + p * 5, -28], [98 + p * 7, -58]], BROWN, false, 6);
       fur([[-40, 2 - up], [0, -9 - up], [44, -10 - up], [68, 12 - up], [58, 40 - up], [6, 42 - up], [-34, 42 - up]], { n: 150, dir: () => 0.35, len: 18, tuft: 5 });
@@ -990,7 +1006,6 @@ async function start() {
     },
     sit(a) {                             // bolt upright, tail out along the floor
       const t = Math.sin(a);
-      floorLine(-58, 104, 86);
       limb(12, [[26, 76], [48, 80], [68, 77 - t * 3], [88, 74 - t * 8]], SOOT, false, 6);
       fur([[-16, -8], [12, -8], [30, 16], [42, 52], [40, 82], [0, 86], [-24, 84], [-22, 40]], { n: 190, len: 21, tuft: 5, dir: () => 1.6 });
       fur([[16, 6], [30, 22], [38, 48], [22, 52], [12, 28]], { tones: SOOT, n: 40, len: 16, tuft: 0, edge: 0 });
@@ -1068,9 +1083,10 @@ async function start() {
   const ease = t => t * t * (3 - 2 * t), clamp01 = t => Math.max(0, Math.min(1, t));
   // Up the outline: twice on the right, across the front, twice on the left, then the tip of the star.
   // Every landing is on a real thread, which sinks, carries the cat, and springs back when it leaves.
-  const LEDGES = [[1, 1.2, 0.6], [1, 2.02, 0.7], [-1, 2.74, 1.3], [-1, 3.42, 0.6]], FOOT = CAT * 84 / 224, BELLY = CAT * 33 / 224;
-  const WALK = 3.2, SIT = 1, HOP = 0.62;
+  const LEDGES = [[1, 1.2, 0.28], [1, 2.02, 0.32], [-1, 2.74, 0.6], [-1, 3.42, 0.28]], FOOT = CAT * 84 / 224, BELLY = CAT * 33 / 224;
+  const WALK = 2, SIT = 0.5, HOP = 0.45;
   const ON = WALK + SIT + (LEDGES.length + 1) * HOP + LEDGES.reduce((a, l) => a + l[2], 0);
+  const NIGHT = ON + 1.3;
   let told = 0, inked = -1, mood = null, plans = [], pokes = 0, bored = 0, sway = 0, swayAt = 0, flip = false;
   const body = new THREE.Vector3(), goal = new THREE.Vector3(), speed = new THREE.Vector3(), aim = new THREE.Vector3();
   function place(out, x, y, z) { const t = yaw(); return out.set(x * Math.cos(t) + z * Math.sin(t), y, z * Math.cos(t) - x * Math.sin(t)); }
@@ -1121,7 +1137,7 @@ async function start() {
   function stroll() {                    // back to the foot of the tree
     const from = body.clone(), to = place(new THREE.Vector3(), 1.35, FOOT - 0.02, 1);
     flip = sideways(to) > sideways(from);
-    act('walk', { from, to, time: Math.max(0.3, from.distanceTo(to) / 1.1) });
+    act('walk', { from, to, time: Math.max(0.3, from.distanceTo(to) / 1.8) });
     plans = [() => wait(floorAt(to), SIT)];
     const go = plans[0]; plans = [go, () => { climb(0); next(); }];
   }
@@ -1137,8 +1153,8 @@ async function start() {
     if (++pokes >= 3 && at.on === 'star') {
       pokes = 0;
       const [d, h] = LEDGES[1], side = Math.random() < 0.5 ? d : -d, R = reachAt(h), to = foothold(side * (R - 0.02), h, R * 0.3);
-      hop(to, 0.5, 0.8); plans = [() => wait(to, 1.8), () => { climb(h); next(); }];
-    } else { const rest = plans, was = mood; hop(at, 0.2, 0.36, () => { plans = rest; act(was.name, { at, time: 0.9 }); }); }
+      hop(to, 0.5, 0.6); plans = [() => wait(to, 0.9), () => { climb(h); next(); }];
+    } else { const rest = plans, was = mood; hop(at, 0.2, 0.3, () => { plans = rest; act(was.name, { at, time: 0.6 }); }); }
   }
   function tale(dt) {
     if (!told) {
@@ -1151,7 +1167,7 @@ async function start() {
     let { name, t } = mood, pose = 'sit', a = t * 4, open = 1, tilt = 0, squash = 0;
     if (name === 'walk') {
       const u = Math.min(1, t / mood.time);
-      body.lerpVectors(mood.from, mood.to, u); pose = 'walk'; a = t * 9;
+      body.lerpVectors(mood.from, mood.to, u); pose = 'walk'; a = t * 14;
       if (u >= 1) next();
     } else if (name === 'hop') {
       const u = Math.min(1, t / mood.time), { from, to, lift, cross } = mood;
@@ -1166,13 +1182,13 @@ async function start() {
       const { at, time } = mood;
       centre(at, goal); body.lerp(goal, 1 - Math.exp(-dt * 22));
       squash = Math.max(0, 1 - t / 0.2) * 0.14;
-      pose = t < 0.22 || time - t < 0.3 ? 'crouch' : 'sit';
+      pose = t < 0.14 || time - t < 0.2 ? 'crouch' : 'sit';
       open = time > 1.2 && t > 0.6 && t < 0.72 ? 0 : 1;
       if (at.on === 'yarn' && Math.hypot(ropes.p[at.node] - at.x, ropes.p[at.node + 1] - at.y, ropes.p[at.node + 2] - at.z) > 0.75) { speed.set(0, 0, 0); drop(); }   // its thread was pulled away
       else if (t >= time) next();
     } else if (name === 'sleep') {
       centre(PERCH, goal); body.lerp(goal, 1 - Math.exp(-dt * 22));
-      pose = 'rest'; a = told * 0.9; open = t < 1.8 && !(t > 0.9 && t < 1.05) ? 1 : 0;
+      pose = 'rest'; a = told * 0.9; open = t < 1.5 && !(t > 0.7 && t < 0.82) ? 1 : 0;
       squash = Math.max(0, 1 - t / 0.25) * 0.1; tilt = 0; flip = false;
       if (t > 6) pokes = 0;
     } else if (name === 'held') {
@@ -1195,25 +1211,26 @@ async function start() {
       if (Math.abs(x) < 0.4 && Math.abs(body.y - STAR_Y - 0.6) < 0.45) { act('sleep', { at: PERCH }); land(); }
       else if (t > 0.12 && y > 0.8 && y < 3.7 && Math.abs(x) < R + 0.12) {
         const c = Math.max(-R, Math.min(R, x)), to = foothold(c, y, Math.sqrt(R * R - c * c));
-        wait(to, 1.8); plans = [() => { climb(y); next(); }]; land();
+        wait(to, 0.9); plans = [() => { climb(y); next(); }]; land();
       } else if (body.y <= FOOT) {
         body.y = FOOT - 0.02;
         const z = Math.max(1.5, body.x * Math.sin(yaw()) + body.z * Math.cos(yaw()));
-        wait(floorAt(place(new THREE.Vector3(), Math.max(-3, Math.min(3, x)), 0, z)), 1.1); plans = [stroll];
+        wait(floorAt(place(new THREE.Vector3(), Math.max(-3, Math.min(3, x)), 0, z)), 0.6); plans = [stroll];
       }
     }
     // A thread being dragged about is irresistible.
     if (ropes.grab && finger !== null && told > ON && bored > 3 && (mood.name === 'sleep' || mood.name === 'wait')) {
-      if ((tease += dt) > 0.5) {
+      if ((tease += dt) > 0.3) {
         const node = ropes.grab.i * 3;
         tease = 0; bored = 0; plans = [];
-        hop({ on: 'thread', node }, 0.35, 0.6, () => {
+        hop({ on: 'thread', node }, 0.35, 0.45, () => {
           const p = ropes.p; ropes.kick(p[node], p[node + 1], p[node + 2], (flip ? 1 : -1) * 6 * Math.cos(yaw()), -6, (flip ? -1 : 1) * 6 * Math.sin(yaw()), 0.2);
           speed.set(0, 0.6, 0); drop();
         });
       }
     } else tease = 0;
-    if (told > ON + 2.6 && told - dt <= ON + 2.6) { hangLights(); setNight(true); }
+    if (told > ON + 0.5 && told - dt <= ON + 0.5) hangLights();
+    if (told > NIGHT && told - dt <= NIGHT) { if (!bulbs.length) hangLights(); setNight(true); }
     // Awake, it watches the pointer.
     const seen = proj.copy(body).project(camera), dx = pointerX - seen.x;
     const see = pointerX > 1 ? -1 : Math.abs(dx) < 0.12 ? 0 : Math.sign(dx) * (flip ? -1 : 1);
@@ -1222,6 +1239,13 @@ async function start() {
     cat.visible = true;
     cat.scale.set(flip ? -1 - squash : 1 + squash, 1 - squash, 1);
     cat.position.copy(body); cat.position.y -= squash * (pose === 'rest' ? BELLY : FOOT);
+    const lift = Math.max(0, body.y - FOOT);             // fades and spreads as the cat leaves the floor
+    contact.visible = lift < 0.7; onFloor.value = 0.3 * clamp01(1 - lift / 0.25);
+    const off = LAMP - yaw(), side = off - Math.PI * Math.round(off / Math.PI);
+    shadowTurn.value = Math.sign(side) * Math.max(0, Math.abs(side) - 0.6) * (flip ? -1 : 1);
+    contact.position.set(body.x, 0.002, body.z); contact.rotation.y = yaw();
+    contact.scale.set(CAT * (pose === 'walk' ? 0.8 : 0.6) * (1 + lift * 0.5), 1, CAT * 0.5 * (1 + lift));
+    contact.material.opacity = (1 - lift / 0.7) * (1 - 0.6 * dark);
     cat.rotation.set(0, yaw(), pose === 'rest' ? -sway * 1.6 : pose === 'held' ? tilt : flip ? tilt : -tilt);
     const tick = Math.floor(told * 10);
     if (tick !== inked || pose !== inkedPose || (turned && open)) { inked = tick; sketch(pose, a, open, told); }
@@ -1254,16 +1278,17 @@ async function start() {
   bulbGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(BULBS * 3), 3));
   bulbGeometry.setAttribute('hue', new THREE.BufferAttribute(new Float32Array(BULBS * 3), 3));
   bulbGeometry.setAttribute('look', new THREE.BufferAttribute(new Float32Array(BULBS * 3), 3));
+  bulbGeometry.setAttribute('when', new THREE.BufferAttribute(new Float32Array(BULBS), 1));
   const bulbUniforms = { uLit: lit, uTime: { value: 0 }, uPixels: { value: 1 }, uMode: { value: 0 } };
   const points = new THREE.Points(bulbGeometry, new THREE.ShaderMaterial({
     uniforms: bulbUniforms, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-    vertexShader: `uniform float uLit, uTime, uPixels; attribute vec3 hue; uniform float uMode; attribute vec3 look; varying float vOn, vCore; varying vec3 vHue;
+    vertexShader: `uniform float uLit, uTime, uPixels; attribute vec3 hue; attribute float when; uniform float uMode; attribute vec3 look; varying float vOn, vCore; varying vec3 vHue;
       void main() {
         vec4 v = modelViewMatrix * vec4(position, 1.);
         v.xyz *= 1. - .1 / length(v.xyz);                   // a touch forward, clear of the wool
         gl_Position = projectionMatrix * v;
         gl_PointSize = max(3., uPixels * look.x / -v.z); vCore = look.y; vHue = hue;
-        vOn = clamp((uLit - position.y) / .25, 0., 1.) * 1.;
+        vOn = smoothstep(0., .6, uLit - when);
         float seed = float(gl_VertexID) * 2.4, beat = 1.;
         if (uMode < .5) beat = .78 + .22 * sin(uTime * 1.9 + seed) + .5 * pow(max(0., sin(uTime * .9 + seed * 1.7)), 24.);
         else if (uMode < 1.5) beat = .32 + .95 * pow(.5 + .5 * sin(look.z * 6.2831853 - uTime * 2.6), 3.);
@@ -1322,7 +1347,7 @@ async function start() {
         balls.push({ top: at, at: q, tone: tones[(i + row) % tones.length], phase: luck(i * 3 + row) * 6 });
       }
     });
-    for (const b of balls) add(b.at, b.tone, 0.5, 0.001, 0.8, b.phase);
+    for (const b of balls) { add(b.at, b.tone, 0.5, 0.001, 0.8, b.phase); b.when = bulbs[bulbs.length - 1].when; }
     balls.forEach((b, i) => ballMesh.setColorAt(i, b.tone));
     if (ballMesh.instanceColor) ballMesh.instanceColor.needsUpdate = true;
     ballMesh.count = balls.length; loops.geometry.setDrawRange(0, balls.length * 2);
@@ -1332,7 +1357,7 @@ async function start() {
     const line = loops.geometry.attributes.position;
     ballMesh.visible = loops.visible = lit.value > 0 && balls.length > 0;
     balls.forEach((b, i) => {
-      const k = clamp01((lit.value - b.at[1]) / 0.3), sway = 0.012 * Math.sin(time * 1.4 + b.phase), x = b.at[0] + sway, z = b.at[2] + sway * 0.6;
+      const k = clamp01((lit.value - b.when) / 0.6), sway = 0.012 * Math.sin(time * 1.4 + b.phase), x = b.at[0] + sway, z = b.at[2] + sway * 0.6;
       ballMesh.setMatrixAt(i, ballAt.makeScale(k || 0.001, k || 0.001, k || 0.001).setPosition(x, b.at[1], z));
       line.setXYZ(i * 2, ...b.top); line.setXYZ(i * 2 + 1, k ? x : b.top[0], k ? b.at[1] + 0.06 : b.top[1], k ? z : b.top[2]);
     });
@@ -1440,7 +1465,8 @@ async function start() {
     feelSkin(); measure();
     bulbs.length = 0;
     const { p } = ropes, tones = THEMES[settings.theme].lights.map(c => new THREE.Color(c)), words = settings.words.trim().replace(new RegExp('(\\S)\\s+(?=' + HEART.source + ')', 'gu'), '$1').split(/[ \t\n]+/).filter(Boolean);
-    const add = (at, tone, size, core, power, along) => { if (bulbs.length < BULBS) bulbs.push({ at, tone, size, core, power, along }); };
+    const add = (at, tone, size, core, power, along) => { if (bulbs.length < BULBS) bulbs.push({ at, tone, size, core, power, along, when: 6 * luck(bulbs.length * 1.37 + 5) }); };       // they come on in no order at all
+    lamps.length = 0;
     const inks = THEMES[settings.theme].words.map(c => new THREE.Color(c)), wordTone = n => inks[n % inks.length];
     const put = (made, high, tone, where) => {
       const fine = Math.max(0.55, Math.min(1, high / 0.36));
@@ -1504,10 +1530,31 @@ async function start() {
       if (luck(i * 2.9) < reachAt(y) && clear(at)) add(at, tones[i % tones.length], 0.2, 0.22, 0.3, luck(i));
     }
     hangBaubles(tones, add);
+    dipped = [tones, inks];
+    shine();
+  }
+  let dipped = [[], []];                 // the colours now on the bulbs
+  const lamps = [];                      // colour arrays on their way from one set to another
+  // The same lights in the same places, in the colours of the theme now chosen.
+  function redip() {
+    const T = THEMES[settings.theme], fresh = [T.lights, T.words].map(l => l.map(c => new THREE.Color(c))), swap = new Map();
+    dipped.forEach((old, k) => old.forEach((c, i) => swap.set(c, fresh[k][i % fresh[k].length])));
+    const { p } = ropes, yarnGlow = yarns.map(y => [y.data, ROWS * 12, y.map]), kept = [[bulbGeometry.attributes.hue.array, 0, bulbGeometry.attributes.hue]];
+    if (balls.length) kept.push([ballMesh.instanceColor.array, 0, ballMesh.instanceColor]);
+    const from = [...yarnGlow, ...kept].map(([a, at]) => a.slice(at));
+    for (const b of bulbs) { b.at = [p[b.j] + b.off[0], p[b.j + 1] + b.off[1], p[b.j + 2] + b.off[2]]; b.tone = swap.get(b.tone) || b.tone; }
+    balls.forEach((b, i) => { b.tone = swap.get(b.tone) || b.tone; ballMesh.setColorAt(i, b.tone); });
+    dipped = fresh.map((l, k) => dipped[k].map((_, i) => l[i % l.length]));
+    shine();
+    lamps.length = 0;
+    [...yarnGlow, ...kept].forEach(([a, at, owner], i) => lamps.push({ a, at, owner, from: from[i], to: a.slice(at) }));
+  }
+  function shine() {
+    const { p } = ropes;
     // Tie every bulb to the nearest bit of yarn, so it moves when that is pulled.
     const nodes = [];
     for (let s = 0; s < STRANDS; s++) for (let n = 0; n < ropes.live; n++) nodes.push((s * CAP + n) * 3);
-    const hueAt = bulbGeometry.attributes.hue, lookAt = bulbGeometry.attributes.look, gather = new Map(nodes.map(j => [j, [0, 0, 0, 0, 0, 0]]));
+    const hueAt = bulbGeometry.attributes.hue, lookAt = bulbGeometry.attributes.look, whenAt = bulbGeometry.attributes.when, gather = new Map(nodes.map(j => [j, [0, 0, 0, 0, 0, 0, 0, 0]]));
     bulbs.forEach((b, i) => {
       let best = Infinity;
       const [x, y, z] = b.at, { r: cr, g: cg, b: cb } = b.tone;
@@ -1517,13 +1564,13 @@ async function start() {
         if (d < best) { best = d; b.j = j; }
         if (d < 0.36) {
           const g = gather.get(j), e = b.power / (1 + d * 60) ** 1.6;
-          g[0] += e * cr; g[1] += e * cg; g[2] += e * cb; g[3] += e * dx; g[4] += e * dy; g[5] += e * dz;
+          g[0] += e * cr; g[1] += e * cg; g[2] += e * cb; g[3] += e * dx; g[4] += e * dy; g[5] += e * dz; g[6] += e * e * b.when; g[7] += e * e;
         }
       }
       b.off = [x - p[b.j], y - p[b.j + 1], z - p[b.j + 2]];
-      hueAt.setXYZ(i, ...new THREE.Color().copy(b.tone).convertLinearToSRGB().toArray()); lookAt.setXYZ(i, b.size, b.core, b.along);
+      hueAt.setXYZ(i, ...new THREE.Color().copy(b.tone).convertLinearToSRGB().toArray()); lookAt.setXYZ(i, b.size, b.core, b.along); whenAt.setX(i, b.when);
     });
-    hueAt.needsUpdate = lookAt.needsUpdate = true;
+    hueAt.needsUpdate = lookAt.needsUpdate = whenAt.needsUpdate = true;
     bulbGeometry.setDrawRange(0, bulbs.length);
     moveLights();
     for (const yarn of yarns) {
@@ -1532,6 +1579,7 @@ async function start() {
         const f = (r - LEAD) / SUB, n = Math.floor(f), t = f - n, A = gather.get((yarn.s * CAP + n) * 3), B = gather.get((yarn.s * CAP + n + 1) * 3);
         const v = A.map((a, i) => a + (B[i] - a) * t), l = Math.hypot(v[3], v[4], v[5]) || 1, i = r * 4, N = i + ROWS * 4, M = N + ROWS * 4;
         for (let c = 0; c < 3; c++) d[M + ROWS * 4 + c] = 0.05 + 2.6 * v[c] / (1 + 0.5 * (v[0] + v[1] + v[2]) / 3);
+        d[M + ROWS * 4 + 3] = v[7] ? v[6] / v[7] : 3;            // the wool lights up with the bulbs nearest to it
         d[N + 3] = (d[N] * v[3] + d[N + 1] * v[4] + d[N + 2] * v[5]) / l; d[M + 3] = (d[M] * v[3] + d[M + 1] * v[4] + d[M + 2] * v[5]) / l;
       }
       yarn.map.needsUpdate = true;
@@ -1539,7 +1587,7 @@ async function start() {
     dirty = true;
   }
   let retype = 0;
-  function keep() { try { localStorage.setItem('yarn-look', JSON.stringify(Object.fromEntries(KEPT.map(k => [k, settings[k]])))); } catch {} }
+  function keep() { if (!BLUSH) try { localStorage.setItem('yarn-look', JSON.stringify(Object.fromEntries(KEPT.map(k => [k, settings[k]])))); } catch {} }
   function rewrite() {
     keep();
     clearTimeout(retype);
@@ -1571,7 +1619,7 @@ async function start() {
   function nightfall(dt) {
     const goal = settings.night ? 1 : 0;
     if (dark !== goal) {
-      dark = goal ? Math.min(1, dark + dt / 2.6) : Math.max(0, dark - dt / 1.2);
+      dark = goal ? Math.min(1, dark + dt / 0.09) : Math.max(0, dark - dt / 0.2);
       const n = ease(dark), fade = (a, b) => a + (b - a) * n;
       tint();
       key.intensity = fade(2.7, 0.35); fill.intensity = fade(1.1, 0.1); rim.intensity = fade(1.1, 0.3); sky.intensity = fade(1.75, 0.28);
@@ -1579,11 +1627,11 @@ async function start() {
     }
     flakes.visible = settings.snow && dark > 0; flakes.material.uniforms.uShow.value = dark;
     if (flakes.visible && !lit.value) { bulbUniforms.uTime.value += dt; dirty = true; }
-    // The lights come on from the bottom up once it is dark enough.
+    // A beat of darkness, then the lights pop on here and there, four seconds in all, the star last.
     const was = lit.value;
-    lit.value = goal && dark > 0.55 && ropes.wound && bulbs.length ? Math.min(7, was + dt * 1.9) : goal ? was : Math.max(0, was - dt * 9);
+    lit.value = goal && dark > 0.55 && ropes.wound && bulbs.length ? Math.min(7, was + dt * 7 / 4) : goal ? was : Math.max(0, was - dt * 9);
     if (lit.value || was) {
-      const top = clamp01(lit.value - 5), low = clamp01(lit.value / 2);
+      const top = clamp01(lit.value - 5), low = clamp01(lit.value / 6);
       points.visible = lit.value > 0;
       bulbUniforms.uTime.value += dt;
       bulbUniforms.uMode.value = MOTIONS.indexOf(settings.motion);
@@ -1715,8 +1763,9 @@ async function start() {
   // Changing theme dyes everything over a moment: wool, star, sky, floor, then the lights are rehung.
   const dyes = [];                       // { from, to, set }
   let dyed = 1;
-  function theme(name, now) {
-    settings.theme = name;
+  let span = 0.7, ticks = 0;
+  function theme(name, now, slow) {
+    settings.theme = name; span = slow || 0.7;
     const T = THEMES[name], hung = [star, cone, cord];
     dyes.length = 0; dyed = now ? 1 : 0;
     const dye = (from, to, set) => dyes.push({ from: from.clone(), to: new THREE.Color(to), set });
@@ -1727,26 +1776,40 @@ async function start() {
     dye(starlight.color, T.glow, c => starlight.color.copy(c));
     const beam = new THREE.Color(T.glow).convertLinearToSRGB();
     for (const m of [halo.material, pool.material]) dye(m.color, beam, c => m.color.copy(c));
-    for (const y of hung) {              // the light inside the star's own yarn
-      for (let r = 0; r < ROWS; r++) y.data.set([beam.r * 1.9, beam.g * 2.1, beam.b * 2.4], (r + ROWS * 3) * 4);
-      y.map.needsUpdate = true;
-    }
+    // The light inside the star's own yarn.
+    dye(starGlow, beam, c => {
+      starGlow.copy(c);
+      for (const y of hung) { for (let r = 0; r < ROWS; r++) y.data.set([c.r * 1.9, c.g * 2.1, c.b * 2.4, 5.6], (r + ROWS * 3) * 4); y.map.needsUpdate = true; }
+    });
     $('theme').style.background = `conic-gradient(${T.wool[0]} 0 33%, ${T.wool[2]} 0 67%, ${T.star} 0)`;
-    frameTint();
-    if (now) dyeing(0);
-    if (bulbs.length) hangLights();
+    if (!slow) frameTint();
+    lamps.length = 0;
+    if (bulbs.length) redip();
+    dyeing(0);
   }
+  const starGlow = new THREE.Color();
   function dyeing(dt) {
     if (!dyes.length) return;
-    dyed = Math.min(1, dyed + dt / 0.7);
-    const c = new THREE.Color();
-    for (const d of dyes) d.set(c.lerpColors(d.from, d.to, ease(dyed)));
-    if (dyed >= 1) dyes.length = 0;
+    dyed = Math.min(1, dyed + dt / span);
+    if (span > 1 && dt && dyed < 1 && ++ticks % 4) return;          // a slow turn needs only a few steps a second
+    const c = new THREE.Color(), u = ease(dyed);
+    for (const d of dyes) d.set(c.lerpColors(d.from, d.to, u));
+    for (const { a, at, owner, from, to } of lamps) {
+      for (let i = 0; i < to.length; i++) a[at + i] = from[i] + (to[i] - from[i]) * u;
+      owner.needsUpdate = true;
+    }
+    if (dyed >= 1) { dyes.length = lamps.length = 0; frameTint(); }
     tint(); dirty = true;
   }
-  const nextTheme = () => { const k = Object.keys(THEMES); theme(k[(k.indexOf(settings.theme) + 1) % k.length]); keep(); };
+  // On this one card the finished tree slowly blushes, from the classic colours to reds and pinks.
+  let hold = 0, chosen = false;
+  function blush(dt) {
+    if (!BLUSH || chosen || hold > 2 || lit.value < 7) return;
+    if ((hold += dt) > 2) theme('Candy', false, 9);
+  }
+  const nextTheme = () => { chosen = true; const k = Object.keys(THEMES); theme(k[(k.indexOf(settings.theme) + 1) % k.length]); keep(); };
   function pause(v = !settings.paused) { settings.paused = v; }
-  function reset() { release(); ropes.reset(); show = 0; placeStar(); told = 0; mood = null; plans = []; bendStar(0); cat.visible = false; bulbs.length = 0; lit.value = 0; points.visible = ballMesh.visible = loops.visible = false; setNight(false); lid.constant = 0; yarns.forEach(y => y.update()); pause(false); dirty = true; }
+  function reset() { release(); ropes.reset(); show = 0; placeStar(); told = 0; mood = null; plans = []; bendStar(0); cat.visible = contact.visible = false; bulbs.length = lamps.length = 0; lit.value = 0; points.visible = ballMesh.visible = loops.visible = false; setNight(false); lid.constant = 0; yarns.forEach(y => y.update()); pause(false); if (BLUSH) { hold = 0; chosen = false; theme('Christmas', true); } dirty = true; }
   $('again').onclick = reset;
   $('theme-next').onclick = nextTheme;
   addEventListener('keydown', e => {
@@ -1837,6 +1900,7 @@ async function start() {
     if (starDone() && (!settings.paused || mood?.name === 'held')) tale(dt);
     dyeing(dt);
     nightfall(dt);
+    blush(dt);
     hung.rotation.y = yaw();      // always faces you
     if (dirty) { renderer.render(scene, camera); dirty = false; }
     // Trade resolution for smoothness on slower machines.
@@ -1847,7 +1911,7 @@ async function start() {
   }
   requestAnimationFrame(frame);
   $('status').hidden = true;
-  window.tangle = { dyeing, wordAt() { const b = bulbs.filter(b => b.word)[20]; proj.set(...b.at).project(camera); return [(proj.x + 1) / 2 * innerWidth, (1 - proj.y) / 2 * innerHeight]; }, ropes, settings, camera, controls, yarns, renderer, scene, pick, dress, star, CAP, tale, nightfall, hangLights, sketch, pad, ON, get told() { return told; }, get mood() { return mood?.name + ':' + (mood?.at?.on || mood?.to?.on || ''); }, body, cat, poke, get bulbs() { return bulbs.length; }, plan, reset, get COUNT() { return COUNT; }, get PATHS() { return PATHS; } };
+  window.tangle = { dyeing, blush, lit, NIGHT, wordAt() { const b = bulbs.filter(b => b.word)[20]; proj.set(...b.at).project(camera); return [(proj.x + 1) / 2 * innerWidth, (1 - proj.y) / 2 * innerHeight]; }, ropes, settings, camera, controls, yarns, renderer, scene, pick, dress, star, CAP, tale, nightfall, hangLights, sketch, pad, ON, get told() { return told; }, get mood() { return mood?.name + ':' + (mood?.at?.on || mood?.to?.on || ''); }, body, cat, poke, get bulbs() { return bulbs.length; }, plan, reset, get COUNT() { return COUNT; }, get PATHS() { return PATHS; } };
 }
 
 start().catch(error => {
